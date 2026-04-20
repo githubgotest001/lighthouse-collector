@@ -1,93 +1,267 @@
-# lighthouse-collector
+# Lighthouse Collector 分布式采集系统
 
+基于 Python FastAPI + MySQL + Node TypeScript 的分布式 Lighthouse 网页性能采集系统，支持多区域部署、任务调度、采集上报与 Core Web Vitals 分析。
 
-
-## Getting started
-
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-- [ ] [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-- [ ] [Add files using the command line](https://docs.gitlab.com/ee/gitlab-basics/add-file.html#add-a-file-using-the-command-line) or push an existing Git repository with the following command:
+## 系统架构
 
 ```
-cd existing_repo
-git remote add origin https://git.haier.net/lc/platform/lighthouse-collector.git
-git branch -M master
-git push -uf origin master
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                              Lighthouse Collector                             │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│  ┌──────────────────┐                        ┌──────────────────────────┐   │
+│  │   管理后台/CLI   │  ──── HTTP + Gzip ────  │     FastAPI Server      │   │
+│  └──────────────────┘                        │        (Python)         │   │
+│                                                 └───────────┬────────────┘   │
+│                                                             │                │
+│                                                             │ MySQL          │
+│                                                             ▼                │
+│                                                  ┌──────────────────────┐  │
+│                                                  │       MySQL DB       │  │
+│                                                  │ lhr_client/task/...  │  │
+│                                                  └──────────────────────┘  │
+│                                                                              │
+│  ┌─────────────────────────────────────────────────────────────────────┐  │
+│  │                      Node TypeScript Collector (分布式节点)              │  │
+│  │  ┌────────────────┐  ┌────────────────┐  ┌────────────────┐         │  │
+│  │  │  Singapore-01  │  │  HongKong-01   │  │   Beijing-01   │         │  │
+│  │  │  MAC: XX:XX    │  │  MAC: XX:XX    │  │  MAC: XX:XX   │         │  │
+│  │  └───────┬────────┘  └───────┬────────┘  └───────┬────────┘         │  │
+│  │          └────────────────────┼────────────────────┘                  │  │
+│  │                               │                                       │  │
+│  │              HTTP/Gzip ────►  │  ◄──── 任务抢占/心跳/报告上报          │  │
+│  │                               ▼                                        │  │
+│  │                    ┌──────────────────────┐                           │  │
+│  │                    │  Lighthouse + Chrome │                           │  │
+│  │                    │    (性能数据采集)     │                           │  │
+│  │                    └──────────────────────┘                           │  │
+│  └─────────────────────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-## Integrate with your tools
+## 目录结构
 
-- [ ] [Set up project integrations](https://git.haier.net/lc/platform/lighthouse-collector/-/settings/integrations)
+```
+lighthouse-collector/
+├── server/                          # Python FastAPI 服务端
+│   ├── app/
+│   │   ├── api/                    # API 路由 (clients, tasks, reports, analytics)
+│   │   ├── models/                 # SQLAlchemy 数据模型
+│   │   ├── schemas/                # Pydantic 请求/响应模型
+│   │   ├── services/               # 业务逻辑层
+│   │   ├── utils/                  # 工具函数 (LHR 解析, Gzip)
+│   │   ├── config.py               # 配置管理 (pydantic-settings)
+│   │   ├── database.py             # 数据库连接池
+│   │   ├── main.py                 # FastAPI 入口 + lifespan
+│   │   └── scheduler.py            # APScheduler 定时任务
+│   ├── Dockerfile                  # Docker 部署配置
+│   ├── requirements.txt            # Python 依赖
+│   ├── TECHNICAL.md                # 技术文档
+│   └── run.py                      # 启动脚本
+│
+├── collector/                       # Node TypeScript 采集端
+│   ├── src/
+│   │   ├── services/
+│   │   │   ├── api.ts             # API 客户端封装
+│   │   │   ├── heartbeat.ts       # 心跳服务
+│   │   │   ├── task.ts            # 任务轮询
+│   │   │   ├── lighthouse.ts      # Lighthouse 执行器
+│   │   │   └── reporter.ts        # 报告上传
+│   │   ├── utils/
+│   │   │   ├── logger.ts          # Winston 日志
+│   │   │   └── gzip.ts           # Gzip 压缩
+│   │   ├── config.ts              # 配置管理
+│   │   └── index.ts              # 主入口
+│   ├── TECHNICAL.md               # 技术文档
+│   ├── MANUAL.md                  # 使用手册
+│   ├── ecosystem.config.js        # PM2 配置
+│   └── package.json
+│
+└── README.md                       # 项目总览
+```
 
-## Collaborate with your team
+## 快速开始
 
-- [ ] [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-- [ ] [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-- [ ] [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-- [ ] [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-- [ ] [Set auto-merge](https://docs.gitlab.com/ee/user/project/merge_requests/merge_when_pipeline_succeeds.html)
+### 1. 服务端部署
 
-## Test and Deploy
+```bash
+cd server
 
-Use the built-in continuous integration in GitLab.
+# 安装依赖
+pip install -r requirements.txt
 
-- [ ] [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/index.html)
-- [ ] [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-- [ ] [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-- [ ] [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-- [ ] [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+# 配置环境变量 (.env)
+# DB_HOST, DB_USER, DB_PASSWORD, DB_NAME, API_KEY 等
 
-***
+# Docker 部署
+docker build -t lighthouse-api .
+docker run -d -p 8000:8000 \
+  -e DB_HOST=mysql.example.com \
+  -e DB_USER=root \
+  -e DB_PASSWORD=secret \
+  -e DB_NAME=lighthouse \
+  -e API_KEY=your-key \
+  lighthouse-api
 
-# Editing this README
+# 或直接运行
+python run.py
+```
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+### 2. 采集端部署
 
-## Suggestions for a good README
+```bash
+cd collector
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+# 安装依赖
+npm install
 
-## Name
-Choose a self-explaining name for your project.
+# 编译 TypeScript
+npm run build
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+# 配置环境变量 (.env)
+# API_BASE_URL, API_KEY, CLIENT_NAME, CLIENT_REGION 等
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+# PM2 常驻运行 (推荐)
+npm run pm2:start
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+# 或开发模式
+npm run dev
+```
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+## API 接口
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+### 客户端管理
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+| 接口 | 方法 | 描述 |
+|------|------|------|
+| `/api/clients/register` | POST | 注册/更新客户端 |
+| `/api/clients/heartbeat` | POST | 心跳上报 |
+| `/api/clients/{id}` | GET | 获取客户端详情 |
+| `/api/clients/mac/{mac}` | GET | 通过 MAC 查询 |
+| `/api/clients/` | GET | 客户端列表 |
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+### 任务管理
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+| 接口 | 方法 | 描述 |
+|------|------|------|
+| `/api/tasks/` | GET/POST | 任务列表/创建任务 |
+| `/api/tasks/batch` | POST | 批量创建任务 |
+| `/api/tasks/claim` | POST | 抢占任务 |
+| `/api/tasks/{id}` | GET | 任务详情 |
+| `/api/tasks/{id}/status` | PUT | 更新任务状态 |
+| `/api/tasks/{id}/pages` | GET | 获取页面列表 |
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+### 报告管理
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+| 接口 | 方法 | 描述 |
+|------|------|------|
+| `/api/reports/upload` | POST | 上报 LHR 数据 |
+| `/api/reports/{id}` | GET | 获取报告详情 |
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+### 数据分析
 
-## License
-For open source projects, say how it is licensed.
+| 接口 | 方法 | 描述 |
+|------|------|------|
+| `/api/analytics/summary` | GET | 性能统计摘要 |
+| `/api/analytics/trend` | GET | 性能趋势数据 |
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+### 系统
+
+| 接口 | 方法 | 描述 |
+|------|------|------|
+| `/health` | GET | 健康检查 |
+| `/` | GET | 服务信息 |
+
+## 核心机制
+
+### 任务锁机制
+- 使用 MySQL `SELECT ... FOR UPDATE SKIP LOCKED` 实现行级锁
+- 防止多节点重复采集同一任务
+- 超时自动释放（默认 5 分钟）
+
+### 客户端管理
+- 以 MAC 地址为唯一标识
+- 心跳保活（默认 30 秒间隔）
+- 90 秒无心跳标记为离线
+
+### 数据压缩传输
+- 采集端使用 Gzip 压缩 LHR JSON
+- 请求头 `Content-Encoding: gzip`
+- 服务端自动解压处理
+
+### 异常容错
+- 网络错误自动重试
+- Lighthouse 执行失败标记任务为 failed
+- 失败任务自动重试（默认 3 次）
+
+### 定时任务
+- 重置超时任务（每 60 秒）
+- 重试失败任务（每 5 分钟）
+- 更新离线客户端（每 30 秒）
+
+## 环境变量
+
+### 服务端
+
+| 变量名 | 必填 | 默认值 | 说明 |
+|--------|------|--------|------|
+| DB_HOST | 是 | - | MySQL 主机 |
+| DB_PORT | 否 | 3306 | MySQL 端口 |
+| DB_USER | 是 | - | 用户名 |
+| DB_PASSWORD | 是 | - | 密码 |
+| DB_NAME | 是 | - | 数据库名 |
+| API_KEY | 是 | - | API 密钥 |
+| LOG_LEVEL | 否 | INFO | 日志级别 |
+| TASK_LOCK_TIMEOUT | 否 | 300 | 超时秒数 |
+| HOST | 否 | 0.0.0.0 | 监听地址 |
+| PORT | 否 | 8000 | 监听端口 |
+| RELOAD | 否 | false | 热重载 |
+
+### 采集端
+
+| 变量名 | 必填 | 默认值 | 说明 |
+|--------|------|--------|------|
+| API_BASE_URL | 否 | localhost:8000 | 服务器地址 |
+| API_KEY | 是 | - | API 密钥 |
+| CLIENT_NAME | 否 | hostname | 客户端名称 |
+| CLIENT_MAC | 否 | 自动获取 | MAC 地址 |
+| CLIENT_REGION | 否 | Singapore | 所属区域 |
+| HEARTBEAT_INTERVAL | 否 | 30000 | 心跳间隔(ms) |
+| TASK_POLL_INTERVAL | 否 | 60000 | 轮询间隔(ms) |
+| MAX_CONCURRENT_TASKS | 否 | 3 | 最大并发 |
+| LIGHTHOUSE_TIMEOUT | 否 | 120000 | 执行超时(ms) |
+
+## PM2 管理命令
+
+```bash
+# 启动
+npm run pm2:start
+
+# 查看日志
+npm run pm2:logs
+
+# 重启
+npm run pm2:restart
+
+# 停止
+npm run pm2:stop
+```
+
+## 技术栈
+
+| 组件 | 技术选型 |
+|------|----------|
+| 服务端 | Python 3.11+ / FastAPI / Uvicorn |
+| ORM | SQLAlchemy 2.0 / PyMySQL |
+| 验证 | Pydantic v2 |
+| 定时任务 | APScheduler |
+| 采集端 | Node.js 18+ / TypeScript |
+| 采集引擎 | Puppeteer + Lighthouse |
+| 进程管理 | PM2 |
+| 压缩 | Gzip |
+
+## 文档
+
+- [服务端技术文档](server/TECHNICAL.md) - 架构详解、核心代码、数据表结构
+- [采集端技术文档](collector/TECHNICAL.md) - 架构详解、核心代码、配置参考
+- [采集端使用手册](collector/MANUAL.md) - 环境要求、启动方式、注意事项

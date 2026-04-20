@@ -1,0 +1,308 @@
+from sqlalchemy.orm import Session
+from sqlalchemy import text
+from datetime import datetime, timedelta, date
+from typing import List, Optional, Tuple
+import logging
+
+from app.models.task import Task, Page, TaskStatus, DeviceType
+from app.config import get_settings
+
+settings = get_settings()
+logger = logging.getLogger(__name__)
+
+
+class TaskService:
+    """任务服务"""
+
+    @staticmethod
+    def generate_task_no(db: Session) -> str:
+        """生成任务编号: yyyymmddnnn，nnn 从 001 开始，每日重置"""
+        today = date.today()
+        date_str = today.strftime("%Y%m%d")
+
+        # 查询今天最大的序号
+        result = db.execute(
+            text("""
+                SELECT task_no FROM lhr_task
+                WHERE task_no LIKE :prefix
+                ORDER BY task_no DESC
+                LIMIT 1
+            """),
+            {"prefix": f"{date_str}%"}
+        ).fetchone()
+
+        if result:
+            last_no = result[0]
+            seq = int(last_no[-3:]) + 1
+        else:
+            seq = 1
+
+        return f"{date_str}{seq:03d}"
+
+    @staticmethod
+    def create_task(
+        db: Session,
+        url: str,
+        priority: int = 0,
+        device_type: DeviceType = DeviceType.DESKTOP,
+        throttling_profile: str = "SimulatedSlow4G",
+        screen_emulation: dict = None,
+        pages_data: List[dict] = None,
+    ) -> Tuple[Task, List[Page]]:
+        """创建任务及关联页面"""
+        task_no = TaskService.generate_task_no(db)
+
+        task = Task(
+            task_no=task_no,
+            url=url,
+            priority=priority,
+            device_type=device_type,
+            throttling_profile=throttling_profile,
+            screen_emulation=screen_emulation,
+            status=TaskStatus.PENDING,
+        )
+        db.add(task)
+
+        pages = []
+        if pages_data:
+            for page_data in pages_data:
+                page = Page(
+                    task_no=task_no,
+                    url=page_data.get("url", url),
+                    page_name=page_data.get("page_name"),
+                    page_path=page_data.get("page_path"),
+                    device_type=device_type if page_data.get("device_type") is None else page_data.get("device_type"),
+                    lighthouse_config=page_data.get("lighthouse_config"),
+                    status=TaskStatus.PENDING,
+                )
+                db.add(page)
+                pages.append(page)
+        else:
+            page = Page(
+                task_no=task_no,
+                url=url,
+                device_type=device_type,
+                status=TaskStatus.PENDING,
+            )
+            db.add(page)
+            pages.append(page)
+
+        db.commit()
+        db.refresh(task)
+        for page in pages:
+            db.refresh(page)
+
+        logger.info(f"Task created: {task_no} with {len(pages)} pages")
+        return task, pages
+
+    @staticmethod
+    def claim_tasks(db: Session, client_id: int, count: int = 1) -> Tuple[List[Task], List[Page]]:
+        """抢占任务（使用 FOR UPDATE SKIP LOCKED）"""
+        logger.info(f"Client {client_id} claiming {count} tasks")
+        result = db.execute(
+            text("""
+                SELECT id FROM lhr_task
+                WHERE status = 'pending'
+                ORDER BY priority DESC, created_at ASC
+                LIMIT :count
+                FOR UPDATE SKIP LOCKED
+            """),
+            {"count": count}
+        )
+        task_ids = [row[0] for row in result]
+
+        if not task_ids:
+            logger.debug(f"No pending tasks available for client {client_id}")
+            return [], []
+
+        now = datetime.utcnow()
+        tasks = db.query(Task).filter(Task.id.in_(task_ids)).all()
+        for task in tasks:
+            task.status = TaskStatus.ASSIGNED
+            task.client_id = client_id
+            task.locked_at = now
+
+        # 获取关联的 pages
+        task_nos = [t.task_no for t in tasks]
+        pages = db.query(Page).filter(Page.task_no.in_(task_nos)).all()
+        for page in pages:
+            page.status = TaskStatus.ASSIGNED
+            page.client_id = client_id
+
+        db.commit()
+        for task in tasks:
+            db.refresh(task)
+        for page in pages:
+            db.refresh(page)
+
+        logger.info(f"Client {client_id} claimed {len(tasks)} tasks: {[t.task_no for t in tasks]}")
+        return tasks, pages
+
+    @staticmethod
+    def update_status(
+        db: Session,
+        task_id: int,
+        status: TaskStatus,
+        error_message: Optional[str] = None
+    ) -> Optional[Task]:
+        """更新任务状态"""
+        task = db.query(Task).filter(Task.id == task_id).first()
+        if not task:
+            logger.warning(f"Task {task_id} not found for status update")
+            return None
+
+        old_status = task.status
+        task.status = status
+
+        if status == TaskStatus.RUNNING:
+            task.started_at = datetime.utcnow()
+        elif status == TaskStatus.COMPLETED:
+            task.completed_at = datetime.utcnow()
+        elif status == TaskStatus.FAILED:
+            task.completed_at = datetime.utcnow()
+            if error_message:
+                task.error_message = error_message
+
+        db.commit()
+        db.refresh(task)
+        logger.info(f"Task {task.task_no} status changed: {old_status} -> {status}")
+        return task
+
+    @staticmethod
+    def update_page_status(
+        db: Session,
+        page_id: int,
+        status: TaskStatus,
+        report_id: Optional[int] = None,
+        error_message: Optional[str] = None
+    ) -> Optional[Page]:
+        """更新页面采集状态"""
+        page = db.query(Page).filter(Page.id == page_id).first()
+        if not page:
+            logger.warning(f"Page {page_id} not found")
+            return None
+
+        page.status = status
+        if status == TaskStatus.RUNNING:
+            page.started_at = datetime.utcnow()
+        elif status in (TaskStatus.COMPLETED, TaskStatus.FAILED):
+            page.completed_at = datetime.utcnow()
+            if report_id:
+                page.report_id = report_id
+            if error_message:
+                page.error_message = error_message
+
+        db.commit()
+        db.refresh(page)
+        return page
+
+    @staticmethod
+    def reset_timeout_tasks(db: Session, timeout_seconds: Optional[int] = None) -> int:
+        """重置超时任务为 pending"""
+        if timeout_seconds is None:
+            timeout_seconds = settings.TASK_LOCK_TIMEOUT
+
+        threshold = datetime.utcnow() - timedelta(seconds=timeout_seconds)
+
+        # 重置任务
+        result = db.query(Task).filter(
+            Task.status.in_([TaskStatus.ASSIGNED, TaskStatus.RUNNING]),
+            Task.locked_at < threshold
+        ).update({
+            "status": TaskStatus.PENDING,
+            "client_id": None,
+            "locked_at": None,
+            "error_message": None,
+        }, synchronize_session=False)
+
+        # 重置关联页面
+        task_nos = [t.task_no for t in db.query(Task).filter(Task.locked_at < threshold).all()]
+        if task_nos:
+            db.query(Page).filter(
+                Page.task_no.in_(task_nos),
+                Page.status.in_([TaskStatus.ASSIGNED, TaskStatus.RUNNING])
+            ).update({
+                "status": TaskStatus.PENDING,
+                "client_id": None,
+            }, synchronize_session=False)
+
+        db.commit()
+        if result > 0:
+            logger.warning(f"Reset {result} timeout tasks (threshold: {timeout_seconds}s)")
+        return result
+
+    @staticmethod
+    def retry_failed_tasks(db: Session, max_retries: Optional[int] = None) -> int:
+        """重试失败任务"""
+        if max_retries is None:
+            max_retries = settings.TASK_MAX_RETRIES
+
+        result = db.query(Task).filter(
+            Task.status == TaskStatus.FAILED,
+            Task.retry_count < max_retries
+        ).update({
+            "status": TaskStatus.PENDING,
+            "retry_count": Task.retry_count + 1,
+            "error_message": None,
+        }, synchronize_session=False)
+
+        # 重试关联页面
+        failed_task_nos = [t.task_no for t in db.query(Task).filter(
+            Task.status == TaskStatus.FAILED,
+            Task.retry_count < max_retries
+        ).all()]
+        if failed_task_nos:
+            db.query(Page).filter(
+                Page.task_no.in_(failed_task_nos)
+            ).update({
+                "status": TaskStatus.PENDING,
+                "error_message": None,
+            }, synchronize_session=False)
+
+        db.commit()
+        if result > 0:
+            logger.info(f"Retried {result} failed tasks (max_retries: {max_retries})")
+        return result
+
+    @staticmethod
+    def get_stats(db: Session) -> dict:
+        """获取任务统计"""
+        total = db.query(Task).count()
+        pending = db.query(Task).filter(Task.status == TaskStatus.PENDING).count()
+        assigned = db.query(Task).filter(Task.status == TaskStatus.ASSIGNED).count()
+        running = db.query(Task).filter(Task.status == TaskStatus.RUNNING).count()
+        completed = db.query(Task).filter(Task.status == TaskStatus.COMPLETED).count()
+        failed = db.query(Task).filter(Task.status == TaskStatus.FAILED).count()
+
+        page_total = db.query(Page).count()
+        page_completed = db.query(Page).filter(Page.status == TaskStatus.COMPLETED).count()
+        page_failed = db.query(Page).filter(Page.status == TaskStatus.FAILED).count()
+
+        stats = {
+            "task_total": total,
+            "task_pending": pending,
+            "task_assigned": assigned,
+            "task_running": running,
+            "task_completed": completed,
+            "task_failed": failed,
+            "page_total": page_total,
+            "page_completed": page_completed,
+            "page_failed": page_failed,
+        }
+        logger.debug(f"Stats: {stats}")
+        return stats
+
+    @staticmethod
+    def get_pages_by_task_no(db: Session, task_no: str) -> List[Page]:
+        """获取任务关联的页面列表"""
+        return db.query(Page).filter(Page.task_no == task_no).all()
+
+    @staticmethod
+    def get_page_by_id(db: Session, page_id: int) -> Optional[Page]:
+        """获取页面"""
+        return db.query(Page).filter(Page.id == page_id).first()
+
+    @staticmethod
+    def get_task_by_id(db: Session, task_id: int) -> Optional[Task]:
+        """获取任务"""
+        return db.query(Task).filter(Task.id == task_id).first()
