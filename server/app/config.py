@@ -10,11 +10,11 @@ class Settings(BaseSettings):
     APP_VERSION: str = "1.0.0"
     DEBUG: bool = False
 
-    # MySQL 配置
-    DB_HOST: str = "5f4b80825f9d437190b2571f50c8637bin01.internal.ap-southeast-3.mysql.rds.myhuaweicloud.com"
+    # MySQL 配置（本地默认，线上通过环境变量覆盖）
+    DB_HOST: str = "localhost"
     DB_PORT: int = 3306
     DB_USER: str = "root"
-    DB_PASSWORD: str = "sfMtfX1c10KjqhWz"
+    DB_PASSWORD: str = ""
     DB_NAME: str = "auto_test"
 
     @property
