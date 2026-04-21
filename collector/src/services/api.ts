@@ -14,6 +14,23 @@ export interface ClientInfo {
 
 export type DeviceType = "desktop" | "mobile";
 
+export interface PageInfo {
+  id: number;
+  task_no: string;
+  url: string;
+  page_name: string | null;
+  page_path: string | null;
+  status: string;
+  client_id: number | null;
+  device_type: DeviceType | null;
+  lighthouse_config: LighthouseConfig | null;
+  report_id: number | null;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
 export interface Task {
   id: number;
   task_no: string;
@@ -68,6 +85,7 @@ export interface ReportUploadData {
   task_no: string;
   client_id: number;
   report: Record<string, unknown>;
+  page_id?: number;
 }
 
 class ApiClient {
@@ -126,6 +144,24 @@ class ApiClient {
     const tasks: Task[] = response.data;
     logger.info(`Claimed ${tasks.length} tasks`);
     return tasks;
+  }
+
+  async getPagesByTaskNo(taskNo: string): Promise<PageInfo[]> {
+    const response = await this.client.get(`/api/pages/task/${taskNo}`);
+    return response.data as PageInfo[];
+  }
+
+  async updatePageStatus(
+    pageId: number,
+    status: string,
+    errorMessage?: string,
+    reportId?: number
+  ): Promise<void> {
+    const data: Record<string, unknown> = { status };
+    if (errorMessage) data.error_message = errorMessage;
+    if (reportId) data.report_id = reportId;
+    await this.client.put(`/api/pages/${pageId}/status`, data);
+    logger.info(`Page ${pageId} status updated to ${status}`);
   }
 
   async updateTaskStatus(

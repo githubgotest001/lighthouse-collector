@@ -2,6 +2,7 @@ from pydantic import BaseModel, Field
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 from app.models.task import TaskStatus, DeviceType
+from app.schemas.page import TaskPageCreateRequest
 
 
 class TaskBase(BaseModel):
@@ -15,6 +16,10 @@ class TaskCreate(TaskBase):
     device_type: DeviceType = Field(default=DeviceType.DESKTOP, description="设备类型")
     throttling_profile: str = Field(default="SimulatedSlow4G", description="节流配置")
     screen_emulation: Optional[Dict[str, Any]] = Field(None, description="屏幕模拟配置")
+    pages: Optional[List[TaskPageCreateRequest]] = Field(
+        default=None,
+        description="页面列表（可省略；省略时自动基于任务 URL 创建单条页面记录）"
+    )
 
 
 class TaskBatchCreate(BaseModel):
@@ -24,6 +29,10 @@ class TaskBatchCreate(BaseModel):
     device_type: DeviceType = Field(default=DeviceType.DESKTOP, description="设备类型")
     throttling_profile: str = Field(default="SimulatedSlow4G", description="节流配置")
     screen_emulation: Optional[Dict[str, Any]] = Field(None, description="屏幕模拟配置")
+    pages: Optional[List[TaskPageCreateRequest]] = Field(
+        default=None,
+        description="页面列表（可省略；省略时自动基于各任务 URL 创建单条页面记录）"
+    )
 
 
 class TaskUpdate(BaseModel):

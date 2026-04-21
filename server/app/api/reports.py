@@ -71,12 +71,20 @@ async def upload_report(request: Request, db: Session = Depends(get_db_session))
         )
         db.add(db_report)
 
-        # 同步更新关联 page 的状态
-        pages = db.query(Page).filter(Page.task_no == task.task_no).all()
-        for page in pages:
-            page.status = TaskStatus.COMPLETED
-            page.report_id = db_report.id
-            page.completed_at = datetime.utcnow()
+        # 同步更新关联 page 的状态（优先精确更新单个 page）
+        if report_data.page_id is not None:
+            page = db.query(Page).filter(Page.id == report_data.page_id).first()
+            if page:
+                page.status = TaskStatus.COMPLETED
+                page.report_id = db_report.id
+                page.completed_at = datetime.utcnow()
+                logger.info(f"Report uploaded, page {report_data.page_id} marked completed")
+        else:
+            pages = db.query(Page).filter(Page.task_no == task.task_no).all()
+            for page in pages:
+                page.status = TaskStatus.COMPLETED
+                page.report_id = db_report.id
+                page.completed_at = datetime.utcnow()
 
         # 任务状态已由 collector 端更新（running→completed），此处仅作保险
         if task.status != TaskStatus.COMPLETED:

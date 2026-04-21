@@ -11,7 +11,8 @@ interface UploadResult {
 export async function uploadReportUncompressed(
   taskId: number,
   taskNo: string,
-  report: Record<string, unknown>
+  report: Record<string, unknown>,
+  pageId?: number
 ): Promise<UploadResult> {
   const reportSize = Buffer.byteLength(JSON.stringify(report), "utf8");
   logger.info("Preparing to upload report", { taskId, taskNo, size: `${(reportSize / 1024).toFixed(1)} KB` });
@@ -22,6 +23,7 @@ export async function uploadReportUncompressed(
       task_no: taskNo,
       client_id: config.client.id!,
       report,
+      page_id: pageId,
     });
 
     logger.info("Report uploaded successfully", { taskId, taskNo });

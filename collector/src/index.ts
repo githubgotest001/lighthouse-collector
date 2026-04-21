@@ -10,7 +10,7 @@ import {
   uploadReportUncompressed,
 } from "./services";
 import { logger } from "./utils";
-import { Task } from "./services/api";
+import { Task, PageInfo } from "./services/api";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -24,17 +24,53 @@ async function processTask(task: Task): Promise<void> {
   try {
     await apiClient.updateTaskStatus(task.id, "running");
 
-    const report = await runLighthouseSimple(task.url, task);
+    const pages: PageInfo[] = await apiClient.getPagesByTaskNo(task.task_no);
+    logger.info(`Found ${pages.length} pages for task ${task.task_no}`);
 
-    await uploadReportUncompressed(task.id, task.task_no, report as Record<string, unknown>);
+    for (const page of pages) {
+      logger.info(`Processing page`, {
+        pageId: page.id,
+        pageName: page.page_name,
+        pagePath: page.page_path,
+        url: page.url,
+        deviceType: page.device_type,
+      });
 
-    await apiClient.updateTaskStatus(task.id, "completed");
+      try {
+        await apiClient.updatePageStatus(page.id, "running");
 
-    logger.info(`Task completed successfully`, { taskId: task.id, taskNo: task.task_no });
+        const report = await runLighthouseSimple(page.url, task);
+
+        const uploadResult = await uploadReportUncompressed(
+          task.id,
+          task.task_no,
+          report as Record<string, unknown>,
+          page.id
+        );
+
+        if (uploadResult.success) {
+          await apiClient.updatePageStatus(page.id, "completed");
+          logger.info(`Page completed successfully`, { pageId: page.id, url: page.url });
+        } else {
+          await apiClient.updatePageStatus(page.id, "failed", uploadResult.error);
+          logger.error(`Page report upload failed`, { pageId: page.id, error: uploadResult.error });
+        }
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error";
+        logger.error(`Page failed`, { pageId: page.id, url: page.url, error: errorMessage });
+        await apiClient.updatePageStatus(page.id, "failed", errorMessage);
+      }
+    }
+
+    const allPages = await apiClient.getPagesByTaskNo(task.task_no);
+    const failedCount = allPages.filter((p) => p.status === "failed").length;
+    const taskStatus = failedCount === allPages.length ? "failed" : "completed";
+    await apiClient.updateTaskStatus(task.id, taskStatus);
+
+    logger.info(`Task ${task.task_no} finished: ${taskStatus}, ${failedCount} pages failed`);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : "Unknown error";
     logger.error(`Task failed`, { taskId: task.id, taskNo: task.task_no, error: errorMessage });
-
     await apiClient.updateTaskStatus(task.id, "failed", errorMessage);
   }
 }

@@ -32,6 +32,7 @@ class ReportUpload(BaseModel):
     task_no: str = Field(..., min_length=1, max_length=20)
     client_id: int = Field(..., ge=1)
     report: Dict[str, Any]
+    page_id: Optional[int] = Field(None, description="关联的页面 ID（多页面采集时必填）")
 
 
 class LighthouseReportResponse(BaseModel):

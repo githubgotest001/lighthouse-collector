@@ -50,6 +50,11 @@ class TaskService:
         pages_data: List[dict] = None,
     ) -> Tuple[Task, List[Page]]:
         """创建任务及关联页面"""
+        logger.info(
+            f"[create_task] 接收参数 | url={url} | priority={priority} | device_type={device_type} | "
+            f"throttling_profile={throttling_profile} | screen_emulation={screen_emulation} | "
+            f"pages_data={pages_data}"
+        )
         task_no = TaskService.generate_task_no(db)
 
         task = Task(

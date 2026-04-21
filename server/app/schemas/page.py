@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 from datetime import datetime
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from app.models.task import TaskStatus, DeviceType
 
 
@@ -14,6 +14,15 @@ class PageBase(BaseModel):
 class PageCreate(PageBase):
     """创建页面请求"""
     device_type: Optional[DeviceType] = Field(None, description="设备类型（继承自任务或单独设置）")
+    lighthouse_config: Optional[Dict[str, Any]] = Field(None, description="自定义 Lighthouse 配置")
+
+
+class TaskPageCreateRequest(BaseModel):
+    """任务内嵌页面请求（供 TaskCreate / TaskBatchCreate 使用）"""
+    url: Optional[str] = Field(None, description="页面 URL（可省略，默认继承任务 URL）")
+    page_name: Optional[str] = Field(None, max_length=200, description="页面名称")
+    page_path: Optional[str] = Field(None, max_length=200, description="页面路径")
+    device_type: Optional[DeviceType] = Field(None, description="设备类型（可省略，继承自任务）")
     lighthouse_config: Optional[Dict[str, Any]] = Field(None, description="自定义 Lighthouse 配置")
 
 
