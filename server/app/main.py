@@ -31,6 +31,15 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
     logger.info("Starting Lighthouse Collector API...")
+
+    # 打印配置信息，方便排查环境变量是否生效
+    logger.info(f"[Config] APP_NAME: {settings.APP_NAME}")
+    logger.info(f"[Config] APP_VERSION: {settings.APP_VERSION}")
+    logger.info(f"[Config] ROOT_PATH: '{settings.ROOT_PATH}'")
+    logger.info(f"[Config] DB_HOST: {settings.DB_HOST}:{settings.DB_PORT}/{settings.DB_NAME}")
+    logger.info(f"[Config] LOG_LEVEL: {settings.LOG_LEVEL}")
+    logger.info(f"[Config] API requests should hit: {settings.ROOT_PATH}/api/tasks (or other endpoints)")
+
     init_db()
     logger.info("Database initialized.")
     init_scheduler()
@@ -55,6 +64,13 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def request_logging_middleware(request: Request, call_next):
+    """记录所有入站请求路径，方便排查 404"""
+    logger.info(f"[Request] {request.method} {request.url.path} | root_path: '{request.app.root_path}'")
+    return await call_next(request)
 
 
 @app.middleware("http")
