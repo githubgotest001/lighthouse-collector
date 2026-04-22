@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     # API 密钥（用于简单的客户端认证）
     API_KEY: str = "your-secret-api-key-change-in-production"
 
+    # 反向代理路径（如部署在 /lhr-coll-server 下则设为 /lhr-coll-server）
+    ROOT_PATH: str = ""
+
     class Config:
         env_file = ".env"
         case_sensitive = True

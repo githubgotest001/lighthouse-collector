@@ -44,6 +44,7 @@ app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description="分布式 Lighthouse 性能采集系统 API",
+    root_path=settings.ROOT_PATH,
     lifespan=lifespan,
 )
 

@@ -18,6 +18,6 @@ RUN mkdir -p logs
 
 EXPOSE 8000
 
-# 支持环境变量：DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, API_KEY, LOG_LEVEL, HOST, PORT, RELOAD, WORKERS
-# 示例：docker run -d -p 8000:8000 -e DB_HOST=mysql -e DB_USER=root -e DB_PASSWORD=secret -e DB_NAME=auto_test -e API_KEY=xxx api
+# 支持环境变量：DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, API_KEY, LOG_LEVEL, HOST, PORT, RELOAD, WORKERS, ROOT_PATH
+# 示例：docker run -d -p 8000:8000 -e ROOT_PATH=/lhr-coll-server -e DB_HOST=mysql -e DB_USER=root -e DB_PASSWORD=secret -e DB_NAME=auto_test -e API_KEY=xxx api
 CMD ["python", "run.py"]
