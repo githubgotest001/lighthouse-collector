@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from typing import List, Optional
+from typing import List
 import logging
 
 from app.api.deps import get_db_session
@@ -22,7 +22,7 @@ def get_page(page_id: int, db: Session = Depends(get_db_session)):
     return page
 
 
-@router.put("/{page_id}/status", response_model=PageResponse)
+@router.post("/{page_id}/status", response_model=PageResponse)
 def update_page_status(
     page_id: int,
     update_data: PageUpdate,
@@ -53,10 +53,3 @@ def update_page_status(
     db.refresh(page)
     logger.info(f"Page {page_id} status updated: {update_data.status}")
     return page
-
-
-@router.get("/task/{task_no}", response_model=List[PageResponse])
-def get_pages_by_task_no(task_no: str, db: Session = Depends(get_db_session)):
-    """获取任务关联的页面列表"""
-    pages = TaskService.get_pages_by_task_no(db, task_no)
-    return pages

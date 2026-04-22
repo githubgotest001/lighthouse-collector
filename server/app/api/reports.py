@@ -86,11 +86,6 @@ async def upload_report(request: Request, db: Session = Depends(get_db_session))
                 page.report_id = db_report.id
                 page.completed_at = datetime.utcnow()
 
-        # 任务状态已由 collector 端更新（running→completed），此处仅作保险
-        if task.status != TaskStatus.COMPLETED:
-            task.status = TaskStatus.COMPLETED
-            task.completed_at = datetime.utcnow()
-
         db.commit()
 
         logger.info(f"Report uploaded for task {task.task_no}")

@@ -147,7 +147,7 @@ class ApiClient {
   }
 
   async getPagesByTaskNo(taskNo: string): Promise<PageInfo[]> {
-    const response = await this.client.get(`/api/pages/task/${taskNo}`);
+    const response = await this.client.get(`/api/tasks/${taskNo}/pages`);
     return response.data as PageInfo[];
   }
 
@@ -160,12 +160,12 @@ class ApiClient {
     const data: Record<string, unknown> = { status };
     if (errorMessage) data.error_message = errorMessage;
     if (reportId) data.report_id = reportId;
-    await this.client.put(`/api/pages/${pageId}/status`, data);
+    await this.client.post(`/api/pages/${pageId}/status`, data);
     logger.info(`Page ${pageId} status updated to ${status}`);
   }
 
   async updateTaskStatus(
-    taskId: number,
+    taskNo: string,
     status: string,
     errorMessage?: string
   ): Promise<void> {
@@ -173,8 +173,8 @@ class ApiClient {
     if (errorMessage) {
       data.error_message = errorMessage;
     }
-    await this.client.put(`/api/tasks/${taskId}/status`, data);
-    logger.info(`Task ${taskId} status updated to ${status}`);
+    await this.client.post(`/api/tasks/${taskNo}/status`, data);
+    logger.info(`Task ${taskNo} status updated to ${status}`);
   }
 
   async uploadReport(data: ReportUploadData): Promise<void> {

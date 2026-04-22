@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.post("/", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/create", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
 def create_task(task_data: TaskCreate, db: Session = Depends(get_db_session)):
     """创建单个采集任务（自动生成 taskNo 和 page）"""
     pages_data = [p.model_dump(exclude_none=True) for p in task_data.pages] if task_data.pages else None
@@ -62,7 +62,6 @@ def claim_tasks(claim_data: TaskClaim, db: Session = Depends(get_db_session)):
         logger.warning(f"Claim request from unknown client: {claim_data.client_id}")
         raise HTTPException(status_code=404, detail="Client not found")
 
-    # 使用 FOR UPDATE SKIP LOCKED
     result = db.execute(
         text("""
             SELECT id FROM lhr_task
@@ -86,7 +85,6 @@ def claim_tasks(claim_data: TaskClaim, db: Session = Depends(get_db_session)):
         task.client_id = claim_data.client_id
         task.locked_at = now
 
-    # 更新关联页面
     task_nos = [t.task_no for t in tasks]
     pages = db.query(Page).filter(Page.task_no.in_(task_nos)).all()
     for page in pages:
@@ -101,79 +99,9 @@ def claim_tasks(claim_data: TaskClaim, db: Session = Depends(get_db_session)):
     return tasks
 
 
-@router.get("/{task_id}", response_model=TaskResponse)
-def get_task(task_id: int, db: Session = Depends(get_db_session)):
-    """获取任务详情"""
-    task = db.query(Task).filter(Task.id == task_id).first()
-    if not task:
-        logger.warning(f"Task not found: {task_id}")
-        raise HTTPException(status_code=404, detail="Task not found")
-    return task
+# 固定路径必须在动态路径 /{task_no}/pages 和 /{task_id} 之前
 
-
-@router.get("/no/{task_no}", response_model=TaskResponse)
-def get_task_by_no(task_no: str, db: Session = Depends(get_db_session)):
-    """通过 taskNo 获取任务详情"""
-    task = db.query(Task).filter(Task.task_no == task_no).first()
-    if not task:
-        logger.warning(f"Task not found: {task_no}")
-        raise HTTPException(status_code=404, detail="Task not found")
-    return task
-
-
-@router.put("/{task_id}/status", response_model=TaskResponse)
-def update_task_status(
-    task_id: int,
-    update_data: TaskUpdate,
-    db: Session = Depends(get_db_session)
-):
-    """更新任务状态"""
-    task = db.query(Task).filter(Task.id == task_id).first()
-    if not task:
-        logger.warning(f"Task not found for status update: {task_id}")
-        raise HTTPException(status_code=404, detail="Task not found")
-
-    if update_data.status:
-        old_status = task.status
-        task.status = update_data.status
-        if update_data.status == TaskStatus.RUNNING:
-            task.started_at = datetime.utcnow()
-        elif update_data.status in (TaskStatus.COMPLETED, TaskStatus.FAILED):
-            task.completed_at = datetime.utcnow()
-        logger.info(f"Task {task.task_no} status: {old_status} -> {update_data.status}")
-
-    if update_data.error_message:
-        task.error_message = update_data.error_message
-        logger.error(f"Task {task.task_no} error: {update_data.error_message}")
-
-    # 同步更新关联 page 的状态
-    pages = db.query(Page).filter(Page.task_no == task.task_no).all()
-    for page in pages:
-        if update_data.status:
-            page.status = update_data.status
-            if update_data.status == TaskStatus.RUNNING:
-                page.started_at = datetime.utcnow()
-            elif update_data.status in (TaskStatus.COMPLETED, TaskStatus.FAILED):
-                page.completed_at = datetime.utcnow()
-        if update_data.error_message:
-            page.error_message = update_data.error_message
-
-    db.commit()
-    db.refresh(task)
-    return task
-
-
-@router.get("/{task_id}/pages", response_model=List[PageResponse])
-def get_task_pages(task_id: int, db: Session = Depends(get_db_session)):
-    """获取任务关联的页面列表"""
-    task = db.query(Task).filter(Task.id == task_id).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-    pages = TaskService.get_pages_by_task_no(db, task.task_no)
-    return pages
-
-
-@router.get("/", response_model=TaskListResponse)
+@router.get("/list", response_model=TaskListResponse)
 def list_tasks(
     skip: int = 0,
     limit: int = 100,
@@ -197,3 +125,78 @@ def list_tasks(
 
     logger.debug(f"Listed {len(items)} tasks (total: {total})")
     return TaskListResponse(total=total, items=items)
+
+
+@router.get("/detail/no/{task_no}", response_model=TaskResponse)
+def get_task_by_no(task_no: str, db: Session = Depends(get_db_session)):
+    """获取任务详情（按 task_no）"""
+    task = db.query(Task).filter(Task.task_no == task_no).first()
+    if not task:
+        logger.warning(f"Task not found: {task_no}")
+        raise HTTPException(status_code=404, detail="Task not found")
+    return task
+
+
+# ---- 以下为 collector 调用的接口，参数统一使用 task_no ----
+
+@router.get("/{task_no}/pages", response_model=List[PageResponse])
+def get_task_pages(task_no: str, db: Session = Depends(get_db_session)):
+    """获取任务关联的页面列表"""
+    task = db.query(Task).filter(Task.task_no == task_no).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    pages = TaskService.get_pages_by_task_no(db, task.task_no)
+    return pages
+
+
+@router.post("/{task_no}/status", response_model=TaskResponse)
+def update_task_status(
+    task_no: str,
+    update_data: TaskUpdate,
+    db: Session = Depends(get_db_session)
+):
+    """更新任务状态"""
+    task = db.query(Task).filter(Task.task_no == task_no).first()
+    if not task:
+        logger.warning(f"Task not found for status update: {task_no}")
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    if update_data.status:
+        old_status = task.status
+        task.status = update_data.status
+        if update_data.status == TaskStatus.RUNNING:
+            task.started_at = datetime.utcnow()
+        elif update_data.status in (TaskStatus.COMPLETED, TaskStatus.FAILED):
+            task.completed_at = datetime.utcnow()
+        logger.info(f"Task {task.task_no} status: {old_status} -> {update_data.status}")
+
+    if update_data.error_message:
+        task.error_message = update_data.error_message
+        logger.error(f"Task {task.task_no} error: {update_data.error_message}")
+
+    pages = db.query(Page).filter(Page.task_no == task.task_no).all()
+    for page in pages:
+        if update_data.status:
+            page.status = update_data.status
+            if update_data.status == TaskStatus.RUNNING:
+                page.started_at = datetime.utcnow()
+            elif update_data.status in (TaskStatus.COMPLETED, TaskStatus.FAILED):
+                page.completed_at = datetime.utcnow()
+        if update_data.error_message:
+            page.error_message = update_data.error_message
+
+    db.commit()
+    db.refresh(task)
+    return task
+
+
+# 数字 ID 的 detail 放在所有 /{task_no}* 之后，避免冲突
+
+@router.get("/detail/{task_id}", response_model=TaskResponse)
+def get_task(task_id: int, db: Session = Depends(get_db_session)):
+    """获取任务详情（按数字 ID）"""
+    task = db.query(Task).filter(Task.id == task_id).first()
+    if not task:
+        logger.warning(f"Task not found: {task_id}")
+        raise HTTPException(status_code=404, detail="Task not found")
+    return task

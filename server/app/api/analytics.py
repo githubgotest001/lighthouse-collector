@@ -1,11 +1,11 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import select
 from datetime import datetime, timedelta
-from typing import Optional, List
+from typing import Optional
 
 from app.api.deps import get_db_session
-from app.models.task import Task, TaskStatus
+from app.models.task import Task
 from app.models.lighthouse_report import LighthouseReport
 
 router = APIRouter()
@@ -20,9 +20,9 @@ def get_summary(
     """获取性能统计摘要"""
     since = datetime.utcnow() - timedelta(days=days)
 
-    query = db.query(LighthouseReport).join(Task).filter(
-        LighthouseReport.created_at >= since
-    )
+    query = db.query(LighthouseReport).select_from(LighthouseReport).join(
+        Task, LighthouseReport.task_id == Task.id
+    ).filter(LighthouseReport.created_at >= since)
     if url:
         query = query.filter(Task.url.contains(url))
 
@@ -93,18 +93,24 @@ def get_trend(
     """获取性能趋势数据"""
     since = datetime.utcnow() - timedelta(days=days)
 
-    query = db.query(LighthouseReport).join(Task).filter(
-        LighthouseReport.created_at >= since
-    )
+    query = db.query(LighthouseReport).select_from(LighthouseReport).join(
+        Task, LighthouseReport.task_id == Task.id
+    ).filter(LighthouseReport.created_at >= since)
     if url:
         query = query.filter(Task.url.contains(url))
 
     reports = query.order_by(LighthouseReport.created_at).all()
 
+    task_nos = list({r.task_no for r in reports})
+    task_url_map = {
+        t.task_no: t.url
+        for t in db.query(Task.task_no, Task.url).filter(Task.task_no.in_(task_nos)).all()
+    }
+
     trend = [
         {
             "timestamp": r.created_at.isoformat(),
-            "url": r.task.url if r.task else None,
+            "url": task_url_map.get(r.task_no),
             "performance_score": r.performance_score,
             "fcp": r.fcp,
             "lcp": r.lcp,
@@ -119,33 +125,4 @@ def get_trend(
         "url_filter": url,
         "data_points": len(trend),
         "trend": trend,
-    }
-
-
-@router.get("/task/{task_id}")
-def get_report_by_task(task_id: str, db: Session = Depends(get_db_session)):
-    """根据任务ID获取报告"""
-    report = db.query(LighthouseReport).filter(
-        LighthouseReport.task_id == task_id
-    ).first()
-
-    if not report:
-        return {"error": "Report not found"}
-
-    return {
-        "id": report.id,
-        "task_id": report.task_id,
-        "client_id": report.client_id,
-        "performance_score": report.performance_score,
-        "metrics": {
-            "fcp": report.fcp,
-            "lcp": report.lcp,
-            "cls": report.cls,
-            "ttfb": report.ttfb,
-            "fid": report.fid,
-            "tbt": report.tbt,
-            "si": report.si,
-        },
-        "categories": report.categories,
-        "created_at": report.created_at.isoformat() if report.created_at else None,
     }

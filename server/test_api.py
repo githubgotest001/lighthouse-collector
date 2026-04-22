@@ -46,13 +46,13 @@ def test_api():
 
         # 测试获取客户端列表
         print("4. 测试获取客户端列表...")
-        r = client.get("/api/clients/")
+        r = client.get("/api/clients/list")
         print(f"   状态码: {r.status_code}")
         print(f"   响应: {r.text}\n")
 
         # 测试创建任务
         print("5. 测试创建任务...")
-        r = client.post("/api/tasks/", json={
+        r = client.post("/api/tasks/create", json={
             "url": "https://example.com",
             "priority": 1
         })
@@ -61,7 +61,7 @@ def test_api():
 
         # 测试获取任务列表
         print("6. 测试获取任务列表...")
-        r = client.get("/api/tasks/")
+        r = client.get("/api/tasks/list")
         print(f"   状态码: {r.status_code}")
         print(f"   响应: {r.text}\n")
 

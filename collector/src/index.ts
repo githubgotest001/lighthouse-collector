@@ -22,7 +22,7 @@ async function processTask(task: Task): Promise<void> {
   logger.info(`Processing task`, { taskId: task.id, taskNo: task.task_no, url: task.url });
 
   try {
-    await apiClient.updateTaskStatus(task.id, "running");
+    await apiClient.updateTaskStatus(task.task_no, "running");
 
     const pages: PageInfo[] = await apiClient.getPagesByTaskNo(task.task_no);
     logger.info(`Found ${pages.length} pages for task ${task.task_no}`);
@@ -65,13 +65,13 @@ async function processTask(task: Task): Promise<void> {
     const allPages = await apiClient.getPagesByTaskNo(task.task_no);
     const failedCount = allPages.filter((p) => p.status === "failed").length;
     const taskStatus = failedCount === allPages.length ? "failed" : "completed";
-    await apiClient.updateTaskStatus(task.id, taskStatus);
+    await apiClient.updateTaskStatus(task.task_no, taskStatus);
 
     logger.info(`Task ${task.task_no} finished: ${taskStatus}, ${failedCount} pages failed`);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : "Unknown error";
     logger.error(`Task failed`, { taskId: task.id, taskNo: task.task_no, error: errorMessage });
-    await apiClient.updateTaskStatus(task.id, "failed", errorMessage);
+    await apiClient.updateTaskStatus(task.task_no, "failed", errorMessage);
   }
 }
 

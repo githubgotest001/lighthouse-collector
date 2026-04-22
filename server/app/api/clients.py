@@ -36,43 +36,16 @@ def heartbeat(heartbeat_data: ClientHeartbeat, db: Session = Depends(get_db_sess
     return client
 
 
-@router.get("/{client_id}", response_model=ClientResponse)
-def get_client(client_id: int, db: Session = Depends(get_db_session)):
-    """获取客户端详情"""
-    client = ClientService.get_by_id(db, client_id)
-    if not client:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Client {client_id} not found"
-        )
-    return client
-
-
-@router.get("/mac/{mac_address}", response_model=ClientResponse)
-def get_client_by_mac(mac_address: str, db: Session = Depends(get_db_session)):
-    """通过 MAC 地址获取客户端"""
-    client = ClientService.get_by_mac(db, mac_address)
-    if not client:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Client with MAC '{mac_address}' not found"
-        )
-    return client
-
-
-@router.put("/{client_id}", response_model=ClientResponse)
+@router.post("/update", response_model=ClientResponse)
 def update_client(
-    client_id: int,
+    mac_address: str,
     update_data: ClientUpdate,
     db: Session = Depends(get_db_session)
 ):
     """更新客户端信息"""
-    client = ClientService.get_by_id(db, client_id)
+    client = ClientService.get_by_mac(db, mac_address)
     if not client:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Client {client_id} not found"
-        )
+        raise HTTPException(status_code=404, detail="Client not found")
 
     if update_data.name is not None:
         client.name = update_data.name
@@ -84,17 +57,16 @@ def update_client(
     try:
         db.commit()
         db.refresh(client)
-        logger.info(f"Client updated: {client_id}")
+        logger.info(f"Client updated: {client.id} (mac={mac_address})")
         return client
     except IntegrityError:
         db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Client MAC address already exists"
-        )
+        raise HTTPException(status_code=400, detail="Client MAC address already exists")
 
 
-@router.get("/", response_model=List[ClientResponse])
+# 固定路径必须在动态路径 /{client_id} 之前
+
+@router.get("/list", response_model=List[ClientResponse])
 def list_clients(
     skip: int = 0,
     limit: int = 100,
@@ -108,3 +80,12 @@ def list_clients(
     clients = query.offset(skip).limit(limit).all()
     logger.debug(f"Listed {len(clients)} clients (status_filter: {status_filter})")
     return clients
+
+
+@router.get("/{client_id}", response_model=ClientResponse)
+def get_client(client_id: int, db: Session = Depends(get_db_session)):
+    """获取客户端详情"""
+    client = ClientService.get_by_id(db, client_id)
+    if not client:
+        raise HTTPException(status_code=404, detail="Client not found")
+    return client
