@@ -6,6 +6,7 @@ import gzip
 import json
 import logging
 import os
+import time
 
 from app.config import get_settings
 from app.database import init_db
@@ -68,9 +69,17 @@ app.add_middleware(
 
 @app.middleware("http")
 async def request_logging_middleware(request: Request, call_next):
-    """记录所有入站请求路径，方便排查 404"""
-    logger.info(f"[Request] {request.method} {request.url.path} | root_path: '{request.app.root_path}'")
-    return await call_next(request)
+    """记录所有入站请求路径，包含耗时和状态码"""
+    start_time = time.time()
+    response = await call_next(request)
+    duration = time.time() - start_time
+
+    logger.info(
+        f"[Request] {request.method} {request.url.path} | root_path: '{request.app.root_path}' | "
+        f"status: {response.status_code} | duration: {round(duration * 1000, 2)}ms | "
+        f"user_agent: {request.headers.get('user-agent', 'unknown')}"
+    )
+    return response
 
 
 @app.middleware("http")

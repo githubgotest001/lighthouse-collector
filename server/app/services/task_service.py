@@ -209,11 +209,20 @@ class TaskService:
 
         threshold = datetime.utcnow() - timedelta(seconds=timeout_seconds)
 
-        # 重置任务
-        result = db.query(Task).filter(
+        # 先查询需要重置的任务（获取 task_nos）
+        tasks_to_reset = db.query(Task).filter(
             Task.status.in_([TaskStatus.ASSIGNED, TaskStatus.RUNNING]),
             Task.locked_at < threshold
-        ).update({
+        ).with_for_update().all()
+
+        if not tasks_to_reset:
+            return 0
+
+        task_nos = [t.task_no for t in tasks_to_reset]
+        task_ids = [t.id for t in tasks_to_reset]
+
+        # 重置任务
+        db.query(Task).filter(Task.id.in_(task_ids)).update({
             "status": TaskStatus.PENDING,
             "client_id": None,
             "locked_at": None,
@@ -221,7 +230,6 @@ class TaskService:
         }, synchronize_session=False)
 
         # 重置关联页面
-        task_nos = [t.task_no for t in db.query(Task).filter(Task.locked_at < threshold).all()]
         if task_nos:
             db.query(Page).filter(
                 Page.task_no.in_(task_nos),
@@ -232,6 +240,7 @@ class TaskService:
             }, synchronize_session=False)
 
         db.commit()
+        result = len(tasks_to_reset)
         if result > 0:
             logger.warning(f"Reset {result} timeout tasks (threshold: {timeout_seconds}s)")
         return result
@@ -242,57 +251,72 @@ class TaskService:
         if max_retries is None:
             max_retries = settings.TASK_MAX_RETRIES
 
-        result = db.query(Task).filter(
+        # 先查询需要重试的任务
+        tasks_to_retry = db.query(Task).filter(
             Task.status == TaskStatus.FAILED,
             Task.retry_count < max_retries
-        ).update({
+        ).with_for_update().all()
+
+        if not tasks_to_retry:
+            return 0
+
+        task_nos = [t.task_no for t in tasks_to_retry]
+        task_ids = [t.id for t in tasks_to_retry]
+
+        # 重试任务
+        db.query(Task).filter(Task.id.in_(task_ids)).update({
             "status": TaskStatus.PENDING,
             "retry_count": Task.retry_count + 1,
             "error_message": None,
         }, synchronize_session=False)
 
         # 重试关联页面
-        failed_task_nos = [t.task_no for t in db.query(Task).filter(
-            Task.status == TaskStatus.FAILED,
-            Task.retry_count < max_retries
-        ).all()]
-        if failed_task_nos:
+        if task_nos:
             db.query(Page).filter(
-                Page.task_no.in_(failed_task_nos)
+                Page.task_no.in_(task_nos)
             ).update({
                 "status": TaskStatus.PENDING,
                 "error_message": None,
             }, synchronize_session=False)
 
         db.commit()
+        result = len(tasks_to_retry)
         if result > 0:
             logger.info(f"Retried {result} failed tasks (max_retries: {max_retries})")
         return result
 
     @staticmethod
     def get_stats(db: Session) -> dict:
-        """获取任务统计"""
-        total = db.query(Task).count()
-        pending = db.query(Task).filter(Task.status == TaskStatus.PENDING).count()
-        assigned = db.query(Task).filter(Task.status == TaskStatus.ASSIGNED).count()
-        running = db.query(Task).filter(Task.status == TaskStatus.RUNNING).count()
-        completed = db.query(Task).filter(Task.status == TaskStatus.COMPLETED).count()
-        failed = db.query(Task).filter(Task.status == TaskStatus.FAILED).count()
+        """获取任务统计 - 优化查询，减少数据库往返"""
+        from sqlalchemy import func, case
 
-        page_total = db.query(Page).count()
-        page_completed = db.query(Page).filter(Page.status == TaskStatus.COMPLETED).count()
-        page_failed = db.query(Page).filter(Page.status == TaskStatus.FAILED).count()
+        # 使用单个查询获取所有任务状态统计
+        task_stats = db.query(
+            func.count(Task.id).label('total'),
+            func.count(case((Task.status == TaskStatus.PENDING, 1))).label('pending'),
+            func.count(case((Task.status == TaskStatus.ASSIGNED, 1))).label('assigned'),
+            func.count(case((Task.status == TaskStatus.RUNNING, 1))).label('running'),
+            func.count(case((Task.status == TaskStatus.COMPLETED, 1))).label('completed'),
+            func.count(case((Task.status == TaskStatus.FAILED, 1))).label('failed'),
+        ).first()
+
+        # 使用单个查询获取所有页面状态统计
+        page_stats = db.query(
+            func.count(Page.id).label('total'),
+            func.count(case((Page.status == TaskStatus.COMPLETED, 1))).label('completed'),
+            func.count(case((Page.status == TaskStatus.FAILED, 1))).label('failed'),
+        ).first()
 
         stats = {
-            "task_total": total,
-            "task_pending": pending,
-            "task_assigned": assigned,
-            "task_running": running,
-            "task_completed": completed,
-            "task_failed": failed,
-            "page_total": page_total,
-            "page_completed": page_completed,
-            "page_failed": page_failed,
+            "task_total": task_stats.total,
+            "task_pending": task_stats.pending,
+            "task_assigned": task_stats.assigned,
+            "task_running": task_stats.running,
+            "task_completed": task_stats.completed,
+            "task_failed": task_stats.failed,
+            "page_total": page_stats.total,
+            "page_completed": page_stats.completed,
+            "page_failed": page_stats.failed,
         }
         logger.debug(f"Stats: {stats}")
         return stats

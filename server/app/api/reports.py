@@ -7,6 +7,7 @@ from datetime import datetime
 from app.api.deps import get_db_session
 from app.models.task import Task, Page, TaskStatus
 from app.schemas.lighthouse import ReportUpload
+from app.utils.lhr_parser import LHRParser
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -16,7 +17,7 @@ logger = logging.getLogger(__name__)
 async def upload_report(request: Request, db: Session = Depends(get_db_session)):
     """接收 Lighthouse 报告"""
     try:
-        # 优先从 middleware 预解压的数据读取，否则自己解压缩
+        # 使用 middleware 预解压的数据
         json_data = getattr(request, "_json", None)
         if json_data is None:
             body = await request.body()
@@ -35,20 +36,9 @@ async def upload_report(request: Request, db: Session = Depends(get_db_session))
         if not task:
             raise HTTPException(status_code=404, detail="Task not found")
 
+        # 使用 LHRParser 解析报告
         raw_report = report_data.report
-        categories = raw_report.get("categories", {})
-        audits = raw_report.get("audits", {})
-
-        performance_score = None
-        if "performance" in categories:
-            performance_score = int(categories["performance"].get("score", 0) * 100)
-
-        def get_metric(audit_id: str, field: str = "numericValue"):
-            audit = audits.get(audit_id, {})
-            val = audit.get(field)
-            if val is not None:
-                return round(val, 2)
-            return None
+        parsed_report = LHRParser.parse(raw_report)
 
         from app.models.lighthouse_report import LighthouseReport
         db_report = LighthouseReport(
@@ -56,18 +46,7 @@ async def upload_report(request: Request, db: Session = Depends(get_db_session))
             task_no=task.task_no,
             client_id=report_data.client_id,
             raw_report=raw_report,
-            performance_score=performance_score,
-            fcp=get_metric("first-contentful-paint"),
-            lcp=get_metric("largest-contentful-paint"),
-            cls=get_metric("cumulative-layout-shift"),
-            ttfb=get_metric("server-response-time"),
-            fid=get_metric("max-potential-fid"),
-            tbt=get_metric("total-blocking-time"),
-            si=get_metric("speed-index"),
-            fci=get_metric("first-cpu-idle"),
-            tti=get_metric("interactive"),
-            categories=categories,
-            audits=audits,
+            **parsed_report
         )
         db.add(db_report)
 

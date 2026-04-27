@@ -57,43 +57,14 @@ def create_tasks_batch(batch_data: TaskBatchCreate, db: Session = Depends(get_db
 def claim_tasks(claim_data: TaskClaim, db: Session = Depends(get_db_session)):
     """抢占任务"""
     logger.info(f"Client {claim_data.client_id} claiming {claim_data.count} tasks")
+
     client = db.query(Client).filter(Client.id == claim_data.client_id).first()
     if not client:
         logger.warning(f"Claim request from unknown client: {claim_data.client_id}")
         raise HTTPException(status_code=404, detail="Client not found")
 
-    result = db.execute(
-        text("""
-            SELECT id FROM lhr_task
-            WHERE status = 'pending'
-            ORDER BY priority DESC, created_at ASC
-            LIMIT :count
-            FOR UPDATE SKIP LOCKED
-        """),
-        {"count": claim_data.count}
-    )
-    task_ids = [row[0] for row in result]
-
-    if not task_ids:
-        logger.debug(f"No pending tasks available for client {claim_data.client_id}")
-        return []
-
-    now = datetime.utcnow()
-    tasks = db.query(Task).filter(Task.id.in_(task_ids)).all()
-    for task in tasks:
-        task.status = TaskStatus.ASSIGNED
-        task.client_id = claim_data.client_id
-        task.locked_at = now
-
-    task_nos = [t.task_no for t in tasks]
-    pages = db.query(Page).filter(Page.task_no.in_(task_nos)).all()
-    for page in pages:
-        page.status = TaskStatus.ASSIGNED
-        page.client_id = claim_data.client_id
-
-    db.commit()
-    for task in tasks:
-        db.refresh(task)
+    # 使用任务服务来抢占任务，避免重复逻辑
+    tasks, _ = TaskService.claim_tasks(db, claim_data.client_id, claim_data.count)
 
     logger.info(f"Client {claim_data.client_id} claimed {len(tasks)} tasks")
     return tasks

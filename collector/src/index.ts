@@ -27,6 +27,8 @@ async function processTask(task: Task): Promise<void> {
     const pages: PageInfo[] = await apiClient.getPagesByTaskNo(task.task_no);
     logger.info(`Found ${pages.length} pages for task ${task.task_no}`);
 
+    let failedPages = 0;
+
     for (const page of pages) {
       logger.info(`Processing page`, {
         pageId: page.id,
@@ -54,20 +56,20 @@ async function processTask(task: Task): Promise<void> {
         } else {
           await apiClient.updatePageStatus(page.id, "failed", uploadResult.error);
           logger.error(`Page report upload failed`, { pageId: page.id, error: uploadResult.error });
+          failedPages++;
         }
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : "Unknown error";
         logger.error(`Page failed`, { pageId: page.id, url: page.url, error: errorMessage });
         await apiClient.updatePageStatus(page.id, "failed", errorMessage);
+        failedPages++;
       }
     }
 
-    const allPages = await apiClient.getPagesByTaskNo(task.task_no);
-    const failedCount = allPages.filter((p) => p.status === "failed").length;
-    const taskStatus = failedCount === allPages.length ? "failed" : "completed";
+    const taskStatus = failedPages === pages.length ? "failed" : "completed";
     await apiClient.updateTaskStatus(task.task_no, taskStatus);
 
-    logger.info(`Task ${task.task_no} finished: ${taskStatus}, ${failedCount} pages failed`);
+    logger.info(`Task ${task.task_no} finished: ${taskStatus}, ${failedPages} pages failed`);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : "Unknown error";
     logger.error(`Task failed`, { taskId: task.id, taskNo: task.task_no, error: errorMessage });
