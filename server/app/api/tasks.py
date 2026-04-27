@@ -22,14 +22,14 @@ def create_task(task_data: TaskCreate, db: Session = Depends(get_db_session)):
     pages_data = [p.model_dump(exclude_none=True) for p in task_data.pages] if task_data.pages else None
     task, pages = TaskService.create_task(
         db=db,
-        url=task_data.url,
+        default_url=task_data.url,
         priority=task_data.priority,
         device_type=task_data.device_type,
         throttling_profile=task_data.throttling_profile,
         screen_emulation=task_data.screen_emulation,
         pages_data=pages_data,
     )
-    logger.info(f"Task created: {task.task_no} for URL: {task_data.url}, {len(pages)} pages")
+    logger.info(f"Task created: {task.task_no}, {len(pages)} pages")
     return task
 
 
@@ -41,7 +41,7 @@ def create_tasks_batch(batch_data: TaskBatchCreate, db: Session = Depends(get_db
     for url in batch_data.urls:
         task, pages = TaskService.create_task(
             db=db,
-            url=url,
+            default_url=url,
             priority=batch_data.priority,
             device_type=batch_data.device_type,
             throttling_profile=batch_data.throttling_profile,
@@ -78,7 +78,6 @@ def list_tasks(
     limit: int = 100,
     status_filter: TaskStatus = None,
     client_id: int = None,
-    url_contains: str = None,
     db: Session = Depends(get_db_session)
 ):
     """获取任务列表（支持筛选）"""
@@ -88,8 +87,6 @@ def list_tasks(
         query = query.filter(Task.status == status_filter)
     if client_id:
         query = query.filter(Task.client_id == client_id)
-    if url_contains:
-        query = query.filter(Task.url.contains(url_contains))
 
     total = query.count()
     items = query.order_by(Task.created_at.desc()).offset(skip).limit(limit).all()

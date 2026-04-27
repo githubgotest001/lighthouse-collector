@@ -42,7 +42,7 @@ class TaskService:
     @staticmethod
     def create_task(
         db: Session,
-        url: str,
+        default_url: str = "",
         priority: int = 0,
         device_type: DeviceType = DeviceType.DESKTOP,
         throttling_profile: str = "SimulatedSlow4G",
@@ -51,7 +51,7 @@ class TaskService:
     ) -> Tuple[Task, List[Page]]:
         """创建任务及关联页面"""
         logger.info(
-            f"[create_task] 接收参数 | url={url} | priority={priority} | device_type={device_type} | "
+            f"[create_task] 接收参数 | default_url={default_url} | priority={priority} | device_type={device_type} | "
             f"throttling_profile={throttling_profile} | screen_emulation={screen_emulation} | "
             f"pages_data={pages_data}"
         )
@@ -59,7 +59,6 @@ class TaskService:
 
         task = Task(
             task_no=task_no,
-            url=url,
             priority=priority,
             device_type=device_type,
             throttling_profile=throttling_profile,
@@ -73,7 +72,7 @@ class TaskService:
             for page_data in pages_data:
                 page = Page(
                     task_no=task_no,
-                    url=page_data.get("url", url),
+                    url=page_data.get("url", default_url),
                     page_name=page_data.get("page_name"),
                     page_path=page_data.get("page_path"),
                     device_type=device_type if page_data.get("device_type") is None else page_data.get("device_type"),
@@ -85,7 +84,7 @@ class TaskService:
         else:
             page = Page(
                 task_no=task_no,
-                url=url,
+                url=default_url,
                 device_type=device_type,
                 status=TaskStatus.PENDING,
             )

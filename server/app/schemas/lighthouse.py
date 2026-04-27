@@ -1,33 +1,81 @@
 from pydantic import BaseModel, Field
 from datetime import datetime
-from typing import Optional, Any, Dict
+from typing import Optional, Any, Dict, List
 
 
-class LighthouseMetrics(BaseModel):
-    """Lighthouse 性能指标"""
+class CwvMetricsResponse(BaseModel):
+    id: int
+    report_id: int
+    task_id: int
+    task_no: str
+    client_id: int
+    page_id: Optional[int] = None
     performance_score: Optional[int] = None
     fcp: Optional[float] = None
     lcp: Optional[float] = None
     cls: Optional[float] = None
     ttfb: Optional[float] = None
-    fid: Optional[float] = None
     tbt: Optional[float] = None
     si: Optional[float] = None
-    fci: Optional[float] = None
     tti: Optional[float] = None
+    inp: Optional[float] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
 
 
-class LighthouseReportCreate(BaseModel):
-    """创建 Lighthouse 报告"""
-    task_id: int = Field(..., ge=1)
-    task_no: str = Field(..., min_length=1, max_length=20)
-    client_id: int = Field(..., ge=1)
-    raw_report: Dict[str, Any]
-    metrics: LighthouseMetrics
+class RawReportResponse(BaseModel):
+    id: int
+    task_id: int
+    task_no: str
+    client_id: int
+    page_id: Optional[int] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class CategoryScoreResponse(BaseModel):
+    id: int
+    report_id: int
+    category: str
+    score: Optional[float] = None
+    score_int: Optional[int] = None
+
+    class Config:
+        from_attributes = True
+
+
+class AuditResultResponse(BaseModel):
+    id: int
+    report_id: int
+    category: str
+    audit_id: str
+    title: Optional[str] = None
+    score: Optional[float] = None
+    numeric_value: Optional[float] = None
+    numeric_unit: Optional[str] = None
+    audit_type: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+class OpportunityResponse(BaseModel):
+    id: int
+    report_id: int
+    audit_id: str
+    title: Optional[str] = None
+    savings_ms: Optional[float] = None
+    savings_bytes: Optional[float] = None
+
+    class Config:
+        from_attributes = True
 
 
 class ReportUpload(BaseModel):
-    """报告上传"""
     task_id: int = Field(..., ge=1)
     task_no: str = Field(..., min_length=1, max_length=20)
     client_id: int = Field(..., ge=1)
@@ -35,24 +83,7 @@ class ReportUpload(BaseModel):
     page_id: Optional[int] = Field(None, description="关联的页面 ID（多页面采集时必填）")
 
 
-class LighthouseReportResponse(BaseModel):
-    """Lighthouse 报告响应"""
-    id: int
-    task_id: int
+class ReportUploadResponse(BaseModel):
+    report_id: int
     task_no: str
-    client_id: int
-    raw_report: Dict[str, Any]
-    performance_score: Optional[int] = None
-    fcp: Optional[float] = None
-    lcp: Optional[float] = None
-    cls: Optional[float] = None
-    ttfb: Optional[float] = None
-    fid: Optional[float] = None
-    tbt: Optional[float] = None
-    si: Optional[float] = None
-    fci: Optional[float] = None
-    tti: Optional[float] = None
-    created_at: datetime
-
-    class Config:
-        from_attributes = True
+    status: str

@@ -1,46 +1,40 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import select
+from sqlalchemy import func
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Optional, List
 
 from app.api.deps import get_db_session
-from app.models.task import Task
-from app.models.lighthouse_report import LighthouseReport
+from app.models.lighthouse_report import LhrCwvMetrics, LhrCategoryScore, LhrAuditResult, LhrRawReport
 
 router = APIRouter()
 
 
 @router.get("/summary")
 def get_summary(
-    url: Optional[str] = None,
     days: int = Query(default=7, ge=1, le=90),
+    category: Optional[str] = Query(default=None, description="分类筛选: performance / accessibility / best-practices / seo"),
     db: Session = Depends(get_db_session)
 ):
-    """获取性能统计摘要"""
     since = datetime.utcnow() - timedelta(days=days)
 
-    query = db.query(LighthouseReport).select_from(LighthouseReport).join(
-        Task, LighthouseReport.task_id == Task.id
-    ).filter(LighthouseReport.created_at >= since)
-    if url:
-        query = query.filter(Task.url.contains(url))
+    cwv_query = db.query(LhrCwvMetrics).filter(LhrCwvMetrics.created_at >= since)
+    metrics = cwv_query.all()
 
-    reports = query.all()
-
-    if not reports:
+    if not metrics:
         return {
             "period": f"last {days} days",
-            "url_filter": url,
             "total_reports": 0,
-            "message": "No data available"
+            "message": "No data available",
         }
 
-    scores = [r.performance_score for r in reports if r.performance_score is not None]
-    fcp_values = [r.fcp for r in reports if r.fcp is not None]
-    lcp_values = [r.lcp for r in reports if r.lcp is not None]
-    cls_values = [r.cls for r in reports if r.cls is not None]
-    ttfb_values = [r.ttfb for r in reports if r.ttfb is not None]
+    scores = [m.performance_score for m in metrics if m.performance_score is not None]
+    fcp_values = [m.fcp for m in metrics if m.fcp is not None]
+    lcp_values = [m.lcp for m in metrics if m.lcp is not None]
+    cls_values = [m.cls for m in metrics if m.cls is not None]
+    ttfb_values = [m.ttfb for m in metrics if m.ttfb is not None]
+    tbt_values = [m.tbt for m in metrics if m.tbt is not None]
+    inp_values = [m.inp for m in metrics if m.inp is not None]
 
     def percentile(data: list, p: float) -> Optional[float]:
         if not data:
@@ -49,10 +43,9 @@ def get_summary(
         idx = int(len(sorted_data) * p / 100)
         return round(sorted_data[min(idx, len(sorted_data) - 1)], 2)
 
-    return {
+    result = {
         "period": f"last {days} days",
-        "url_filter": url,
-        "total_reports": len(reports),
+        "total_reports": len(metrics),
         "performance_score": {
             "avg": round(sum(scores) / len(scores), 1) if scores else None,
             "p50": percentile(scores, 50),
@@ -81,48 +74,122 @@ def get_summary(
             "p75": percentile(ttfb_values, 75),
             "p95": percentile(ttfb_values, 95),
         },
+        "tbt": {
+            "avg": round(sum(tbt_values) / len(tbt_values), 0) if tbt_values else None,
+            "p75": percentile(tbt_values, 75),
+            "p95": percentile(tbt_values, 95),
+        },
+        "inp": {
+            "avg": round(sum(inp_values) / len(inp_values), 0) if inp_values else None,
+            "p75": percentile(inp_values, 75),
+            "p95": percentile(inp_values, 95),
+        },
     }
+
+    if category:
+        report_ids_subquery = db.query(LhrRawReport.id).filter(
+            LhrRawReport.created_at >= since
+        ).subquery()
+        cat_scores = db.query(LhrCategoryScore).filter(
+            LhrCategoryScore.category == category,
+            LhrCategoryScore.report_id.in_(report_ids_subquery)
+        ).all()
+        cat_values = [c.score_int for c in cat_scores if c.score_int is not None]
+        result["category_score"] = {
+            "category": category,
+            "avg": round(sum(cat_values) / len(cat_values), 1) if cat_values else None,
+            "p50": percentile(cat_values, 50),
+            "p75": percentile(cat_values, 75),
+            "p95": percentile(cat_values, 95),
+        }
+
+    return result
 
 
 @router.get("/trend")
 def get_trend(
-    url: Optional[str] = None,
     days: int = Query(default=7, ge=1, le=90),
+    category: Optional[str] = Query(default=None, description="分类评分趋势: performance / accessibility / best-practices / seo"),
     db: Session = Depends(get_db_session)
 ):
-    """获取性能趋势数据"""
     since = datetime.utcnow() - timedelta(days=days)
 
-    query = db.query(LighthouseReport).select_from(LighthouseReport).join(
-        Task, LighthouseReport.task_id == Task.id
-    ).filter(LighthouseReport.created_at >= since)
-    if url:
-        query = query.filter(Task.url.contains(url))
+    if category:
+        rows = db.query(LhrCategoryScore, LhrRawReport.created_at).join(
+            LhrRawReport, LhrCategoryScore.report_id == LhrRawReport.id
+        ).filter(
+            LhrCategoryScore.category == category,
+            LhrRawReport.created_at >= since
+        ).order_by(LhrRawReport.created_at).all()
+        trend = [
+            {
+                "timestamp": raw_created_at.isoformat(),
+                "report_id": cat_score.report_id,
+                "category": cat_score.category,
+                "score_int": cat_score.score_int,
+            }
+            for cat_score, raw_created_at in rows
+        ]
+        return {
+            "period": f"last {days} days",
+            "category": category,
+            "data_points": len(trend),
+            "trend": trend,
+        }
 
-    reports = query.order_by(LighthouseReport.created_at).all()
-
-    task_nos = list({r.task_no for r in reports})
-    task_url_map = {
-        t.task_no: t.url
-        for t in db.query(Task.task_no, Task.url).filter(Task.task_no.in_(task_nos)).all()
-    }
+    metrics = db.query(LhrCwvMetrics).filter(
+        LhrCwvMetrics.created_at >= since
+    ).order_by(LhrCwvMetrics.created_at).all()
 
     trend = [
         {
-            "timestamp": r.created_at.isoformat(),
-            "url": task_url_map.get(r.task_no),
-            "performance_score": r.performance_score,
-            "fcp": r.fcp,
-            "lcp": r.lcp,
-            "cls": r.cls,
-            "ttfb": r.ttfb,
+            "timestamp": m.created_at.isoformat(),
+            "task_no": m.task_no,
+            "performance_score": m.performance_score,
+            "fcp": m.fcp,
+            "lcp": m.lcp,
+            "cls": m.cls,
+            "ttfb": m.ttfb,
+            "tbt": m.tbt,
+            "inp": m.inp,
         }
-        for r in reports
+        for m in metrics
     ]
 
     return {
         "period": f"last {days} days",
-        "url_filter": url,
         "data_points": len(trend),
         "trend": trend,
+    }
+
+
+@router.get("/audit-pass-rate")
+def get_audit_pass_rate(
+    audit_id: str = Query(..., description="审计项 ID"),
+    days: int = Query(default=7, ge=1, le=90),
+    db: Session = Depends(get_db_session)
+):
+    since = datetime.utcnow() - timedelta(days=days)
+
+    report_ids_subquery = db.query(LhrRawReport.id).filter(
+        LhrRawReport.created_at >= since
+    ).subquery()
+
+    total = db.query(func.count(LhrAuditResult.id)).filter(
+        LhrAuditResult.audit_id == audit_id,
+        LhrAuditResult.report_id.in_(report_ids_subquery)
+    ).scalar()
+
+    passed = db.query(func.count(LhrAuditResult.id)).filter(
+        LhrAuditResult.audit_id == audit_id,
+        LhrAuditResult.score == 1.0,
+        LhrAuditResult.report_id.in_(report_ids_subquery)
+    ).scalar()
+
+    return {
+        "audit_id": audit_id,
+        "period": f"last {days} days",
+        "total": total,
+        "passed": passed,
+        "pass_rate": round(passed / total, 4) if total > 0 else None,
     }

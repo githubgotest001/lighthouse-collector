@@ -19,7 +19,7 @@ if (!fs.existsSync("logs")) {
 }
 
 async function processTask(task: Task): Promise<void> {
-  logger.info(`Processing task`, { taskId: task.id, taskNo: task.task_no, url: task.url });
+  logger.info(`Processing task`, { taskId: task.id, taskNo: task.task_no });
 
   try {
     await apiClient.updateTaskStatus(task.task_no, "running");
