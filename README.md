@@ -13,11 +13,15 @@
 │                                          │                       │
 │                                          │ MySQL                  │
 │                                          ▼                       │
-│                                   ┌─────────────┐                │
-│                                   │  4 张核心表 │                │
-│                                   │ client/task │                │
-│                                   │ page/report │                │
-│                                   └─────────────┘                │
+│                              ┌──────────────────────┐            │
+│                              │     7 张数据表        │            │
+│                              │  client / task / page │            │
+│                              │  raw_report           │            │
+│                              │  cwv_metrics          │            │
+│                              │  category_score       │            │
+│                              │  audit_result         │            │
+│                              │  opportunity          │            │
+│                              └──────────────────────┘            │
 │                                                                  │
 │   Collector (分布式节点)                                          │
 │   ┌─────────────┐  ┌─────────────┐  ┌─────────────┐             │
@@ -95,29 +99,47 @@ curl -H "X-API-Key: your-api-key" http://localhost:8000/api/clients/list
 lighthouse-collector/
 ├── server/                     # Python FastAPI 服务端
 │   ├── app/
-│   │   ├── api/               # 路由: clients / tasks / pages / reports / analytics
-│   │   ├── models/            # SQLAlchemy 模型 (client, task, page, lighthouse_report)
+│   │   ├── api/               # 路由
+│   │   │   ├── clients.py     #   客户端管理
+│   │   │   ├── tasks.py       #   任务管理
+│   │   │   ├── pages.py       #   页面管理
+│   │   │   ├── reports.py     #   报告上传
+│   │   │   ├── analytics.py   #   数据分析
+│   │   │   └── deps.py        #   依赖注入 (DB session / API Key 验证)
+│   │   ├── models/            # SQLAlchemy 模型
+│   │   │   ├── client.py      #   客户端
+│   │   │   ├── task.py        #   任务 + 页面
+│   │   │   └── lighthouse_report.py  # 报告 (5 张表)
 │   │   ├── schemas/           # Pydantic 请求/响应模型
-│   │   ├── services/         # 业务逻辑 (client_service, task_service)
-│   │   ├── utils/            # LHR 解析、Gzip 解压
-│   │   ├── config.py         # pydantic-settings 配置
-│   │   ├── database.py       # 数据库连接池
-│   │   ├── main.py           # FastAPI 入口 + lifespan
+│   │   ├── services/          # 业务逻辑
+│   │   │   ├── client_service.py
+│   │   │   ├── task_service.py
+│   │   │   └── lighthouse_service.py
+│   │   ├── utils/             # 工具
+│   │   │   ├── lhr_parser.py  #   LHR 解析 (提取 CWV / 分类 / 审计)
+│   │   │   └── gzip_utils.py  #   Gzip 解压
+│   │   ├── config.py          # pydantic-settings 配置
+│   │   ├── database.py        # 数据库连接池
+│   │   ├── main.py            # FastAPI 入口 + lifespan + 中间件
 │   │   └── scheduler.py       # APScheduler 定时任务
-│   ├── test_api.py           # API 测试脚本
-│   └── run.py                # 启动脚本
+│   ├── schema.sql             # 完整建表 SQL
+│   ├── test_api.py            # API 测试脚本
+│   └── run.py                 # 启动脚本
 │
 ├── collector/                  # Node TypeScript 采集端
 │   ├── src/
-│   │   ├── index.ts          # 主入口
-│   │   ├── config.ts         # 配置管理
-│   │   └── services/
-│   │       ├── api.ts        # API 客户端封装
-│   │       ├── heartbeat.ts  # 心跳服务
-│   │       ├── task.ts       # 任务轮询
-│   │       ├── lighthouse.ts  # Lighthouse 执行器
-│   │       └── reporter.ts    # 报告上传
-│   ├── ecosystem.config.js   # PM2 配置
+│   │   ├── index.ts           # 主入口
+│   │   ├── config.ts          # 配置管理
+│   │   ├── services/
+│   │   │   ├── api.ts         # API 客户端封装
+│   │   │   ├── heartbeat.ts   # 心跳服务
+│   │   │   ├── task.ts        # 任务轮询
+│   │   │   ├── lighthouse.ts  # Lighthouse 执行器
+│   │   │   └── reporter.ts    # 报告上传
+│   │   └── utils/
+│   │       ├── gzip.ts        # Gzip 压缩
+│   │       └── logger.ts      # Winston 日志封装
+│   ├── ecosystem.config.js    # PM2 配置
 │   └── package.json
 │
 └── README.md
@@ -125,7 +147,9 @@ lighthouse-collector/
 
 ## 数据模型
 
-### 4.1 Client（采集节点）
+所有表均无外键约束，通过应用层保证数据一致性。完整建表 SQL 见 `server/schema.sql`。
+
+### Client（采集节点）— `lhr_client`
 
 ```python
 class Client(Base):
@@ -135,33 +159,36 @@ class Client(Base):
     region = Column(String(50), default="Singapore")  # 所属区域
     status = Column(Enum(ClientStatus))               # online / offline
     last_heartbeat = Column(DateTime)                 # 最后心跳时间
-    created_at = Column(DateTime, default=utcnow)    # 注册时间
+    created_at = Column(DateTime, default=utcnow)     # 注册时间
 ```
 
 **注册逻辑：** 以 MAC 地址为唯一标识。MAC 已存在则更新为 ONLINE 并刷新心跳；新 MAC 则创建记录。
 
-### 4.2 Task（采集任务）
+### Task（采集任务）— `lhr_task`
 
 ```python
 class Task(Base):
     id = Column(BigInteger, primary_key=True)
     task_no = Column(String(20), unique=True)         # 任务编号: 20260417001
-    url = Column(String(500), nullable=False)          # 目标 URL
     device_type = Column(Enum(DeviceType))            # desktop / mobile
     throttling_profile = Column(String(20))            # 节流配置
     screen_emulation = Column(JSON)                   # 屏幕模拟配置
     status = Column(Enum(TaskStatus))                 # 任务状态
     client_id = Column(BigInteger)                    # 执行节点 ID
-    priority = Column(Integer, default=0)            # 优先级
-    retry_count = Column(Integer, default=0)         # 当前重试次数
-    max_retries = Column(Integer, default=3)         # 最大重试次数
+    priority = Column(Integer, default=0)             # 优先级
+    retry_count = Column(Integer, default=0)          # 当前重试次数
+    max_retries = Column(Integer, default=3)          # 最大重试次数
     error_message = Column(Text)                      # 错误信息
     locked_at = Column(DateTime)                      # 锁定时间
+    started_at = Column(DateTime)                     # 开始执行时间
+    completed_at = Column(DateTime)                   # 完成时间
 ```
 
 **task_no 生成规则：** `yyyymmdd + 3位序号`，每日重置从 001 开始。
 
-### 4.3 Page（页面采集单元）
+> **注意：** Task 不直接持有 URL，URL 统一由 Page 表维护。创建任务时通过 `url` 字段或 `pages` 列表指定目标页面。
+
+### Page（页面采集单元）— `lhr_page`
 
 ```python
 class Page(Base):
@@ -172,36 +199,112 @@ class Page(Base):
     page_path = Column(String(200))                   # 页面路径
     status = Column(Enum(TaskStatus))                 # 采集状态
     client_id = Column(BigInteger)                    # 执行节点 ID
-    device_type = Column(Enum(DeviceType))           # 设备类型
-    lighthouse_config = Column(JSON)                # Lighthouse 配置
+    device_type = Column(Enum(DeviceType))            # 设备类型
+    lighthouse_config = Column(JSON)                  # Lighthouse 配置
     report_id = Column(BigInteger)                    # 关联报告 ID
     error_message = Column(Text)                      # 错误信息
+    started_at = Column(DateTime)                     # 开始采集时间
+    completed_at = Column(DateTime)                   # 完成时间
 ```
 
 **说明：** 一个 Task 可包含多个 Page，每个 Page 独立执行 Lighthouse、产生独立报告。Task 状态由 Page 汇总得出（全部失败 → failed，否则 → completed）。
 
-### 4.4 LighthouseReport（报告存储）
+### 报告存储（5 张表，由 LHR 解析器自动拆分写入）
+
+上传 Lighthouse 报告时，Server 端 `LHRParser` 自动将 LHR JSON 拆分写入以下 5 张表：
+
+#### LhrRawReport（原始报告归档）— `lhr_raw_report`
 
 ```python
-class LighthouseReport(Base):
+class LhrRawReport(Base):
     id = Column(BigInteger, primary_key=True)
-    task_id = Column(BigInteger)
-    task_no = Column(String(20))
-    client_id = Column(BigInteger)
-    raw_report = Column(JSON)                         # 完整 LHR JSON
-    performance_score = Column(Integer)              # 性能评分 0-100
-    # Core Web Vitals
-    fcp = Column(Float)                              # First Contentful Paint
-    lcp = Column(Float)                              # Largest Contentful Paint
-    cls = Column(Float)                              # Cumulative Layout Shift
-    ttfb = Column(Float)                              # Time to First Byte
-    fid = Column(Float)                              # First Input Delay
-    tbt = Column(Float)                              # Total Blocking Time
-    si = Column(Float)                               # Speed Index
-    fci = Column(Float)                              # First CPU Idle
-    tti = Column(Float)                              # Time to Interactive
-    categories = Column(JSON)                        # 评分分类
-    audits = Column(JSON)                            # 审计详情
+    task_id = Column(BigInteger)                      # 关联任务 ID
+    task_no = Column(String(20))                      # 关联任务编号
+    client_id = Column(BigInteger)                    # 采集客户端 ID
+    page_id = Column(BigInteger)                      # 关联页面 ID
+    raw_report = Column(JSON)                         # 完整 Lighthouse JSON 报告
+    created_at = Column(DateTime)                     # 创建时间
+```
+
+#### LhrCwvMetrics（CWV 核心指标）— `lhr_cwv_metrics`
+
+与 `lhr_raw_report` 通过 `report_id` **1:1** 关联，冗余存储关联字段避免 JOIN 原始表。
+
+```python
+class LhrCwvMetrics(Base):
+    id = Column(BigInteger, primary_key=True)
+    report_id = Column(BigInteger, unique=True)       # 关联原始报告 ID
+    task_id = Column(BigInteger)                      # 冗余
+    task_no = Column(String(20))                      # 冗余
+    client_id = Column(BigInteger)                    # 冗余
+    page_id = Column(BigInteger)                      # 冗余
+    performance_score = Column(Integer)               # 性能评分 (0-100)
+    fcp = Column(Float)                               # First Contentful Paint (ms)
+    lcp = Column(Float)                               # Largest Contentful Paint (ms)
+    cls = Column(Float)                               # Cumulative Layout Shift
+    ttfb = Column(Float)                              # Time to First Byte (ms)
+    tbt = Column(Float)                               # Total Blocking Time (ms)
+    si = Column(Float)                                # Speed Index
+    tti = Column(Float)                               # Time to Interactive (ms)
+    inp = Column(Float)                               # Interaction to Next Paint (ms)
+    created_at = Column(DateTime)                     # 创建时间
+```
+
+#### LhrCategoryScore（分类评分）— `lhr_category_score`
+
+每个报告每个分类一行，支持评分趋势查询。
+
+```python
+class LhrCategoryScore(Base):
+    id = Column(BigInteger, primary_key=True)
+    report_id = Column(BigInteger)                    # 关联原始报告 ID
+    category = Column(String(30))                     # performance / accessibility / best-practices / seo
+    score = Column(Float)                             # 评分 (0-1)
+    score_int = Column(Integer)                       # 整数评分 (0-100)
+```
+
+#### LhrAuditResult（审计项明细）— `lhr_audit_result`
+
+每个 audit 一行，支持审计维度细粒度查询。
+
+```python
+class LhrAuditResult(Base):
+    id = Column(BigInteger, primary_key=True)
+    report_id = Column(BigInteger)                    # 关联原始报告 ID
+    category = Column(String(30))                     # 所属分类
+    audit_id = Column(String(100))                    # 审计项标识 (如 first-contentful-paint)
+    title = Column(String(200))                       # 审计项标题
+    score = Column(Float)                             # 评分 (0-1, null 表示不适用)
+    numeric_value = Column(Float)                     # 数值结果
+    numeric_unit = Column(String(20))                 # 数值单位 (ms/element 等)
+    audit_type = Column(String(20))                   # opportunity / diagnostic / informational / metric
+```
+
+#### LhrOpportunity（优化建议）— `lhr_opportunity`
+
+存储有节省时间的 opportunity 类审计项，支持优化排序。
+
+```python
+class LhrOpportunity(Base):
+    id = Column(BigInteger, primary_key=True)
+    report_id = Column(BigInteger)                    # 关联原始报告 ID
+    audit_id = Column(String(100))                    # 审计项标识
+    title = Column(String(200))                       # 建议标题
+    savings_ms = Column(Float)                        # 预估节省时间 (ms)
+    savings_bytes = Column(Float)                     # 预估节省字节
+```
+
+**表关系：**
+
+```
+Client (1) ──→ (N) Task (1) ──→ (N) Page
+                                        │
+                                        ▼
+                                  LhrRawReport (1) ──→ (1) LhrCwvMetrics
+                                        │
+                                        ├──→ (N) LhrCategoryScore
+                                        ├──→ (N) LhrAuditResult
+                                        └──→ (N) LhrOpportunity
 ```
 
 ## 任务执行流程
@@ -239,9 +342,13 @@ pending → assigned → running → completed
 
 ## API 参考
 
-所有端点（除 `/health` 和 `/` 外）均需通过 `X-API-Key` 头认证：
+> **注意：** 代码中定义了 `verify_api_key` 依赖（通过 `X-API-Key` Header 认证），但当前路由尚未挂载该依赖。后续版本将启用。
 
 ```bash
+# 当前可直接调用（无需 API Key）
+curl http://localhost:8000/api/tasks/list
+
+# 启用认证后的调用方式
 curl -H "X-API-Key: your-api-key" http://localhost:8000/api/tasks/list
 ```
 
@@ -261,9 +368,8 @@ curl -H "X-API-Key: your-api-key" http://localhost:8000/api/tasks/list
 |------|------|------|
 | `/api/tasks/create` | POST | 创建任务（可内嵌 pages） |
 | `/api/tasks/batch` | POST | 批量创建任务 |
-| `/api/tasks/list` | GET | 任务列表（支持 status/client_id/url 筛选） |
+| `/api/tasks/list` | GET | 任务列表（支持 status/client_id 筛选） |
 | `/api/tasks/claim` | POST | 抢占任务 |
-| `/api/tasks/detail/{id}` | GET | 按数字 ID 查详情 |
 | `/api/tasks/detail/no/{task_no}` | GET | 按 task_no 查详情 |
 | `/api/tasks/{task_no}/status` | POST | 更新任务状态（含 error_message） |
 | `/api/tasks/{task_no}/pages` | GET | 获取关联页面列表 |
@@ -289,16 +395,18 @@ curl -H "X-API-Key: your-api-key" http://localhost:8000/api/tasks/list
   "task_no": "20260417001",
   "client_id": 1,
   "page_id": 1,
-  "report": { /* Lighthouse JSON */ }
+  "report": { "/* Lighthouse JSON */": "" }
 }
 ```
+
+上传时 Server 自动解析 LHR，拆分写入 `lhr_raw_report`、`lhr_cwv_metrics`、`lhr_category_score`、`lhr_audit_result`、`lhr_opportunity` 五张表。
 
 ### 分析
 
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| `/api/analytics/summary` | GET | 统计摘要（支持 url/天数筛选，返回 avg/p50/p75/p95） |
-| `/api/analytics/trend` | GET | 趋势数据（按时间序列返回 CWV 指标） |
+| `/api/analytics/summary` | GET | 统计摘要（支持 days/category 筛选，返回 avg/p50/p75/p95） |
+| `/api/analytics/trend` | GET | 趋势数据（按时间序列返回 CWV 指标或分类评分） |
 
 ### 系统
 
@@ -319,7 +427,7 @@ Collector 每 30s 上报心跳；Server 每 30s 检测，90s 无心跳则标记�
 
 ### Page 级采集
 
-一个 Task 可含多个 Page，每个 Page 独立执行 Lighthouse、产生独立报告。这是当前代码的核心设计变更——从"一个 Task 对应一个 Report"演进为"一个 Task 包含多个 Page，每个 Page 产生一个 Report"。
+一个 Task 可含多个 Page，每个 Page 独立执行 Lighthouse、产生独立报告。这是当前代码的核心设计——从"一个 Task 对应一个 Report"演进为"一个 Task 包含多个 Page，每个 Page 产生一个 Report"。
 
 ### Gzip 压缩传输
 
@@ -350,30 +458,35 @@ Collector 上报时 Gzip 压缩 LHR JSON，请求头 `Content-Encoding: gzip`，
 
 | 变量 | 必填 | 默认值 | 说明 |
 |------|------|--------|------|
-| `DB_HOST` | 是 | — | MySQL 主机 |
+| `DB_HOST` | 否 | localhost | MySQL 主机 |
 | `DB_PORT` | 否 | 3306 | MySQL 端口 |
-| `DB_USER` | 是 | — | 用户名 |
-| `DB_PASSWORD` | 是 | — | 密码 |
-| `DB_NAME` | 是 | — | 数据库名 |
-| `API_KEY` | 是 | — | API 密钥 |
-| `HOST` | 否 | 0.0.0.0 | 监听地址 |
-| `PORT` | 否 | 8000 | 监听端口 |
-| `RELOAD` | 否 | false | 开发模式热重载 |
+| `DB_USER` | 否 | root | 用户名 |
+| `DB_PASSWORD` | 否 | (空) | 密码 |
+| `DB_NAME` | 否 | auto_test | 数据库名 |
+| `API_KEY` | 否 | your-secret-api-key-change-in-production | API 密钥 |
+| `ROOT_PATH` | 否 | (空) | 反向代理路径（如部署在 /lhr-coll-server 下则设为 /lhr-coll-server） |
+| `TASK_LOCK_TIMEOUT` | 否 | 300 | 任务锁定超时（秒） |
+| `TASK_MAX_RETRIES` | 否 | 3 | 任务最大重试次数 |
 | `LOG_LEVEL` | 否 | INFO | 日志级别 |
+| `APP_NAME` | 否 | Lighthouse Collector API | 应用名称 |
+| `APP_VERSION` | 否 | 1.0.0 | 应用版本 |
 
 ### Collector
 
 | 变量 | 必填 | 默认值 | 说明 |
 |------|------|--------|------|
-| `API_BASE_URL` | 否 | localhost:8000 | 服务器地址 |
-| `API_KEY` | 是 | — | API 密钥 |
-| `CLIENT_NAME` | 否 | hostname | 节点名称 |
-| `CLIENT_MAC` | 否 | 自动获取 | MAC 地址 |
+| `API_BASE_URL` | 否 | http://localhost:8000 | 服务器地址 |
+| `API_KEY` | 否 | your-secret-api-key-change-in-production | API 密钥 |
+| `CLIENT_NAME` | 否 | (hostname) | 节点名称 |
+| `CLIENT_MAC` | 否 | 自动获取 | 指定 MAC 地址（优先于自动获取） |
 | `CLIENT_REGION` | 否 | Singapore | 所属区域 |
 | `HEARTBEAT_INTERVAL` | 否 | 30000 | 心跳间隔（ms） |
 | `TASK_POLL_INTERVAL` | 否 | 60000 | 轮询间隔（ms） |
 | `MAX_CONCURRENT_TASKS` | 否 | 3 | 最大并发任务数 |
 | `LIGHTHOUSE_TIMEOUT` | 否 | 120000 | Lighthouse 执行超时（ms） |
+| `MAX_RETRIES` | 否 | 3 | 最大重试次数 |
+| `RETRY_DELAY` | 否 | 5000 | 重试延迟（ms） |
+| `CHROME_FLAGS` | 否 | --no-sandbox,--disable-dev-shm-usage,--disable-gpu | Chrome 启动参数（逗号分隔） |
 
 配置优先级：**环境变量 > .env 文件 > 默认值**。
 
@@ -397,7 +510,11 @@ npm run pm2:stop
 
 PM2 配置（ecosystem.config.js）：异常退出自动重启，最多重启 10 次，启动间隔 4s，最小运行时间 10s。
 
-### Docker（服务端）
+### Docker
+
+> **待实现：** 当前项目中尚未添加 Dockerfile，以下为规划中的部署方式。
+
+**服务端（规划）：**
 
 ```bash
 cd server
@@ -411,7 +528,7 @@ docker run -d -p 8000:8000 \
   lighthouse-api
 ```
 
-### Docker（采集端）
+**采集端（规划）：**
 
 ```bash
 cd collector
@@ -435,7 +552,7 @@ docker run -d \
 
 **Q: Lighthouse 执行失败**
 
-确认 Chrome 正常启动、目标 URL 可访问，查看 `logs/lighthouse-collector.log` 定位问题。复杂页面建议增大 `LIGHTHOUSE_TIMEOUT`。
+确认 Chrome 正常启动、目标 URL 可访问，查看 `logs/` 目录下的日志文件定位问题。复杂页面建议增大 `LIGHTHOUSE_TIMEOUT`。
 
 **Q: PM2 进程不断崩溃重启**
 
@@ -446,12 +563,19 @@ pm2 show lighthouse-collector
 
 ## 日志文件
 
+### Server
+
 | 文件 | 说明 |
 |------|------|
-| `logs/combined.log` | 全部日志 |
-| `logs/error.log` | 错误日志 |
+| `logs/app.log` | 应用日志（由 config.LOG_FILE 控制） |
+
+### Collector
+
+| 文件 | 说明 |
+|------|------|
 | `logs/pm2-out.log` | PM2 标准输出 |
 | `logs/pm2-error.log` | PM2 错误输出 |
+| `logs/pm2-combined.log` | PM2 合并日志 |
 
 ## 安全建议
 
@@ -459,6 +583,7 @@ pm2 show lighthouse-collector
 2. 限制端口暴露，只开放必要端口
 3. 配置 IP 白名单
 4. 定期清理或归档日志
+5. 当前 `verify_api_key` 已定义但未挂载到路由，建议尽快启用 API 认证
 
 ## 技术栈
 
@@ -466,9 +591,11 @@ pm2 show lighthouse-collector
 |------|------|
 | 服务端 | Python 3.11+ / FastAPI / Uvicorn |
 | ORM | SQLAlchemy 2.0 / PyMySQL |
-| 数据验证 | Pydantic v2 |
+| 数据验证 | Pydantic v2 / pydantic-settings |
 | 定时任务 | APScheduler |
 | 采集端 | Node.js 18+ / TypeScript |
 | 采集引擎 | Puppeteer + Lighthouse |
 | 进程管理 | PM2 |
 | 压缩 | Gzip |
+| 日志 (Server) | Python logging |
+| 日志 (Collector) | Winston |

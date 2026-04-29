@@ -19,11 +19,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 │                                          │                       │
 │                                          │ MySQL                  │
 │                                          ▼                       │
-│                                   ┌─────────────┐                │
-│                                   │  4 张核心表 │                │
-│                                   │ client/task │                │
-│                                   │ page/report │                │
-│                                   └─────────────┘                │
+│                              ┌──────────────────────┐            │
+│                              │     7 张数据表        │            │
+│                              │  client / task / page │            │
+│                              │  raw_report           │            │
+│                              │  cwv_metrics          │            │
+│                              │  category_score       │            │
+│                              │  audit_result         │            │
+│                              │  opportunity          │            │
+│                              └──────────────────────┘            │
 │                                                                  │
 │   Collector (分布式节点)                                          │
 │   ┌─────────────┐  ┌─────────────┐  ┌─────────────┐             │
@@ -46,29 +50,47 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 lighthouse-collector/
 ├── server/                     # Python FastAPI 服务端
 │   ├── app/
-│   │   ├── api/               # 路由: clients / tasks / pages / reports / analytics
-│   │   ├── models/            # SQLAlchemy 模型 (client, task, page, lighthouse_report)
+│   │   ├── api/               # 路由
+│   │   │   ├── clients.py     #   客户端管理
+│   │   │   ├── tasks.py       #   任务管理
+│   │   │   ├── pages.py       #   页面管理
+│   │   │   ├── reports.py     #   报告上传
+│   │   │   ├── analytics.py   #   数据分析
+│   │   │   └── deps.py        #   依赖注入 (DB session / API Key 验证)
+│   │   ├── models/            # SQLAlchemy 模型
+│   │   │   ├── client.py      #   客户端
+│   │   │   ├── task.py        #   任务 + 页面
+│   │   │   └── lighthouse_report.py  # 报告 (5 张表)
 │   │   ├── schemas/           # Pydantic 请求/响应模型
-│   │   ├── services/         # 业务逻辑 (client_service, task_service)
-│   │   ├── utils/            # LHR 解析、Gzip 解压
-│   │   ├── config.py         # pydantic-settings 配置
-│   │   ├── database.py       # 数据库连接池
-│   │   ├── main.py           # FastAPI 入口 + lifespan
+│   │   ├── services/          # 业务逻辑
+│   │   │   ├── client_service.py
+│   │   │   ├── task_service.py
+│   │   │   └── lighthouse_service.py
+│   │   ├── utils/             # 工具
+│   │   │   ├── lhr_parser.py  #   LHR 解析 (提取 CWV / 分类 / 审计)
+│   │   │   └── gzip_utils.py  #   Gzip 解压
+│   │   ├── config.py          # pydantic-settings 配置
+│   │   ├── database.py        # 数据库连接池
+│   │   ├── main.py            # FastAPI 入口 + lifespan + 中间件
 │   │   └── scheduler.py       # APScheduler 定时任务
-│   ├── test_api.py           # API 测试脚本
-│   └── run.py                # 启动脚本
+│   ├── schema.sql             # 完整建表 SQL
+│   ├── test_api.py            # API 测试脚本
+│   └── run.py                 # 启动脚本
 │
 ├── collector/                  # Node TypeScript 采集端
 │   ├── src/
-│   │   ├── index.ts          # 主入口
-│   │   ├── config.ts         # 配置管理
-│   │   └── services/
-│   │       ├── api.ts        # API 客户端封装
-│   │       ├── heartbeat.ts  # 心跳服务
-│   │       ├── task.ts       # 任务轮询
-│   │       ├── lighthouse.ts  # Lighthouse 执行器
-│   │       └── reporter.ts    # 报告上传
-│   ├── ecosystem.config.js   # PM2 配置
+│   │   ├── index.ts           # 主入口
+│   │   ├── config.ts          # 配置管理
+│   │   ├── services/
+│   │   │   ├── api.ts         # API 客户端封装
+│   │   │   ├── heartbeat.ts   # 心跳服务
+│   │   │   ├── task.ts        # 任务轮询
+│   │   │   ├── lighthouse.ts  # Lighthouse 执行器
+│   │   │   └── reporter.ts    # 报告上传
+│   │   └── utils/
+│   │       ├── gzip.ts        # Gzip 压缩
+│   │       └── logger.ts      # Winston 日志封装
+│   ├── ecosystem.config.js    # PM2 配置
 │   └── package.json
 │
 └── README.md
@@ -120,41 +142,66 @@ curl -H "X-API-Key: your-api-key" http://localhost:8000/api/clients/list
 - task_no格式：yyyymmdd + 3位序号（每日重置）
 - 支持设备类型：desktop / mobile
 - 状态流转：pending → assigned → running → completed / failed
+- **URL 不在 Task 上**，统一由 Page 表维护
 
 ### Page（页面采集单元）
 - 一个Task可包含多个Page
 - 每个Page独立执行Lighthouse并生成报告
 - 支持不同的设备类型和节流配置
 
-### LighthouseReport（报告存储）
-- 包含完整LHR JSON
-- 提取核心Web Vitals指标（FCP、LCP、CLS、TTFB等）
-- 性能评分：0-100分
+### 报告存储（5 张表，LHR 解析器自动拆分）
+- `lhr_raw_report` — 原始 LHR JSON 归档
+- `lhr_cwv_metrics` — CWV 核心指标（FCP、LCP、CLS、TTFB、TBT、SI、TTI、INP），与 raw_report 1:1
+- `lhr_category_score` — 四大分类评分（performance / accessibility / best-practices / seo）
+- `lhr_audit_result` — 审计项明细（每个 audit 一行）
+- `lhr_opportunity` — 优化建议（有节省时间的 opportunity 类审计项）
+
+**表关系：**
+```
+Client (1) ──→ (N) Task (1) ──→ (N) Page
+                                        │
+                                        ▼
+                                  LhrRawReport (1) ──→ (1) LhrCwvMetrics
+                                        │
+                                        ├──→ (N) LhrCategoryScore
+                                        ├──→ (N) LhrAuditResult
+                                        └──→ (N) LhrOpportunity
+```
 
 ## 关键API端点
 
-所有API（除/health和/外）均需X-API-Key认证：
+> **注意：** 代码中定义了 `verify_api_key` 依赖，但当前路由尚未挂载，API 暂无需认证即可调用。
 
 ### 客户端管理
-- POST `/api/clients/register` - 节点注册
+- POST `/api/clients/register` - 节点注册（MAC 唯一标识）
 - POST `/api/clients/heartbeat` - 心跳上报
+- POST `/api/clients/update` - 更新节点信息
 - GET `/api/clients/list` - 客户端列表
+- GET `/api/clients/{id}` - 客户端详情
 
 ### 任务管理
-- POST `/api/tasks/create` - 创建任务
+- POST `/api/tasks/create` - 创建任务（可内嵌 pages）
+- POST `/api/tasks/batch` - 批量创建任务
 - POST `/api/tasks/claim` - 抢占任务
 - GET `/api/tasks/list` - 任务列表
+- GET `/api/tasks/detail/no/{task_no}` - 按 task_no 查详情
 - POST `/api/tasks/{task_no}/status` - 更新任务状态
+- GET `/api/tasks/{task_no}/pages` - 获取关联页面列表
 
 ### 页面管理
+- GET `/api/pages/{page_id}` - 页面详情
 - POST `/api/pages/{page_id}/status` - 更新页面状态
 
 ### 报告管理
-- POST `/api/reports/upload` - 上报Lighthouse报告（支持Gzip）
+- POST `/api/reports/upload` - 上报Lighthouse报告（支持Gzip，Server 自动拆分写入 5 张表）
 
 ### 数据分析
-- GET `/api/analytics/summary` - 统计摘要（avg/p50/p75/p95）
-- GET `/api/analytics/trend` - 趋势数据（时间序列CWV指标）
+- GET `/api/analytics/summary` - 统计摘要（支持 days/category 筛选，返回 avg/p50/p75/p95）
+- GET `/api/analytics/trend` - 趋势数据（CWV 指标或分类评分时间序列）
+
+### 系统
+- GET `/health` - 健康检查
+- GET `/` - 服务信息
 
 ## 核心机制
 
@@ -187,40 +234,19 @@ npm run pm2:restart
 npm run pm2:stop
 ```
 
-### Docker（服务端）
-```bash
-cd server
-docker build -t lighthouse-api .
-docker run -d -p 8000:8000 \
-  -e DB_HOST=mysql.example.com \
-  -e DB_USER=root \
-  -e DB_PASSWORD=secret \
-  -e DB_NAME=lighthouse \
-  -e API_KEY=your-key \
-  lighthouse-api
-```
-
-### Docker（采集端）
-```bash
-cd collector
-docker build -t lighthouse-collector .
-docker run -d \
-  -e API_BASE_URL=http://server:8000 \
-  -e API_KEY=your-key \
-  -e CLIENT_NAME=My-Collector \
-  lighthouse-collector
-```
+### Docker
+> **待实现：** 当前项目中尚未添加 Dockerfile，以下为规划中的部署方式。
 
 ## 环境变量配置
 
 ### Server
 ```
-DB_HOST, DB_USER, DB_PASSWORD, DB_NAME, API_KEY, HOST, PORT, RELOAD, LOG_LEVEL
+DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, API_KEY, ROOT_PATH, TASK_LOCK_TIMEOUT, TASK_MAX_RETRIES, LOG_LEVEL, APP_NAME, APP_VERSION
 ```
 
 ### Collector
 ```
-API_BASE_URL, API_KEY, CLIENT_NAME, CLIENT_REGION, HEARTBEAT_INTERVAL, TASK_POLL_INTERVAL, MAX_CONCURRENT_TASKS, LIGHTHOUSE_TIMEOUT
+API_BASE_URL, API_KEY, CLIENT_NAME, CLIENT_MAC, CLIENT_REGION, HEARTBEAT_INTERVAL, TASK_POLL_INTERVAL, MAX_CONCURRENT_TASKS, LIGHTHOUSE_TIMEOUT, MAX_RETRIES, RETRY_DELAY, CHROME_FLAGS
 ```
 
 ## 技术栈
@@ -229,9 +255,11 @@ API_BASE_URL, API_KEY, CLIENT_NAME, CLIENT_REGION, HEARTBEAT_INTERVAL, TASK_POLL
 |------|------|
 | 服务端 | Python 3.11+ / FastAPI / Uvicorn |
 | ORM | SQLAlchemy 2.0 / PyMySQL |
-| 数据验证 | Pydantic v2 |
+| 数据验证 | Pydantic v2 / pydantic-settings |
 | 定时任务 | APScheduler |
 | 采集端 | Node.js 18+ / TypeScript |
 | 采集引擎 | Puppeteer + Lighthouse |
 | 进程管理 | PM2 |
 | 压缩 | Gzip |
+| 日志 (Server) | Python logging |
+| 日志 (Collector) | Winston |
