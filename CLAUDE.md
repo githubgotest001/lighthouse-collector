@@ -196,8 +196,13 @@ Client (1) ──→ (N) Task (1) ──→ (N) Page
 - POST `/api/reports/upload` - 上报Lighthouse报告（支持Gzip，Server 自动拆分写入 5 张表）
 
 ### 数据分析
-- GET `/api/analytics/summary` - 统计摘要（支持 days/category 筛选，返回 avg/p50/p75/p95）
-- GET `/api/analytics/trend` - 趋势数据（CWV 指标或分类评分时间序列）
+- GET `/api/analytics/summary` - 统计摘要（支持 days/category/url 筛选，返回 avg/p50/p75/p95）
+- GET `/api/analytics/trend` - 趋势数据（支持 url 筛选，CWV 指标或分类评分时间序列）
+- GET `/api/analytics/audit-pass-rate` - 审计项通过率（支持 url 筛选）
+- GET `/api/analytics/pages-overview` - 页面列表聚合（URL+device_type 分组，含环比趋势和 CWV 状态）
+- GET `/api/analytics/page-comparison` - 单页面历史对比（同 URL 跨任务比较，自动计算 diff）
+- GET `/api/analytics/page-detail/{page_id}` - 页面详细报告（CWV + 分类 + 审计 + 优化建议 + CWV 评级）
+- GET `/api/analytics/task-comparison` - 多任务横向对比（公共 URL 矩阵对比，支持区域差异分析）
 
 ### 系统
 - GET `/health` - 健康检查

@@ -405,8 +405,72 @@ curl -H "X-API-Key: your-api-key" http://localhost:8000/api/tasks/list
 
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| `/api/analytics/summary` | GET | 统计摘要（支持 days/category 筛选，返回 avg/p50/p75/p95） |
-| `/api/analytics/trend` | GET | 趋势数据（按时间序列返回 CWV 指标或分类评分） |
+| `/api/analytics/summary` | GET | 统计摘要（支持 days/category/url 筛选，返回 avg/p50/p75/p95） |
+| `/api/analytics/trend` | GET | 趋势数据（支持 url 筛选，按时间序列返回 CWV 指标或分类评分） |
+| `/api/analytics/audit-pass-rate` | GET | 审计项通过率（支持 url 筛选） |
+| `/api/analytics/pages-overview` | GET | 页面列表聚合（以 URL+device_type 分组，含环比趋势和 CWV 状态，支持排序/分页） |
+| `/api/analytics/page-comparison` | GET | 单页面历史对比（同一 URL 跨任务比较，自动计算 diff） |
+| `/api/analytics/page-detail/{page_id}` | GET | 页面详细报告（CWV + 分类评分 + 失败审计 + 优化建议 + CWV 评级） |
+| `/api/analytics/task-comparison` | GET | 多任务横向对比（公共 URL 矩阵对比，支持区域差异分析） |
+
+#### 分析接口参数详情
+
+**`/api/analytics/summary`**
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `days` | int | 否 | 时间范围，默认 7，1-90 |
+| `category` | string | 否 | 分类筛选: performance / accessibility / best-practices / seo |
+| `url` | string | 否 | 按页面 URL 筛选（精确匹配），避免跨页面混合平均 |
+
+**`/api/analytics/trend`**
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `days` | int | 否 | 时间范围，默认 7，1-90 |
+| `category` | string | 否 | 分类评分趋势 |
+| `url` | string | 否 | 按页面 URL 筛选，查看单页面趋势 |
+
+**`/api/analytics/pages-overview`**
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `url_keyword` | string | 否 | URL 关键词搜索 |
+| `device_type` | string | 否 | desktop / mobile |
+| `days` | int | 否 | 时间范围，默认 30 |
+| `sort_by` | string | 否 | 排序字段: performance_score / lcp / cls 等，默认 performance_score |
+| `sort_order` | string | 否 | asc / desc，默认 asc（差→好） |
+| `page` | int | 否 | 页码 |
+| `page_size` | int | 否 | 每页条数，默认 20 |
+
+**`/api/analytics/page-comparison`**
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `url` | string | 是 | 页面 URL（精确匹配） |
+| `device_type` | string | 否 | 设备类型筛选 |
+| `days` | int | 否 | 时间范围，默认 30 |
+| `limit` | int | 否 | 最多返回记录数，默认 20 |
+
+**`/api/analytics/page-detail/{page_id}`**
+
+路径参数 `page_id` 为页面 ID。返回完整报告数据，包括：
+- 页面基本信息（URL、名称、任务编号、状态等）
+- CWV 核心指标（FCP、LCP、CLS、TTFB、TBT、SI、TTI、INP）
+- 四大分类评分
+- 失败审计项（score < 1，opportunity 类型优先排序）
+- 优化建议（按 savings_ms 降序）
+- CWV 评估（自动按 Google 阈值评级: good / needs-improvement / poor）
+
+**`/api/analytics/task-comparison`**
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `task_nos` | string | 是 | 逗号分隔的任务编号，如 `20260427001,20260427004` |
+| `url` | string | 否 | 只对比某个 URL |
+| `category` | string | 否 | 只看某个分类 |
+
+返回多任务的公共 URL 集合，以第一个任务为基准计算 delta 差异。典型场景：对比不同区域节点采集同一批 URL 的性能差异。
 
 ### 系统
 
