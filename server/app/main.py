@@ -1,7 +1,6 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
 import gzip
 import json
@@ -128,5 +127,3 @@ async def root():
 async def health_check():
     """健康检查"""
     return {"status": "healthy"}
-
-app.mount("/static", StaticFiles(directory="static"), name="static")
