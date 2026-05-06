@@ -26,6 +26,7 @@ class Task(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, comment='自增主键')
     task_no = Column(String(20), unique=True, nullable=False, index=True, comment='任务编号: yyyymmddnnn')
+    task_name = Column(String(200), nullable=True, comment='任务名称')
     device_type = Column(SQLEnum(DeviceType), default=DeviceType.DESKTOP, comment='设备类型: desktop/mobile')
     throttling_profile = Column(String(20), default="SimulatedSlow4G", comment='节流配置')
     screen_emulation = Column(JSON, nullable=True, comment='屏幕模拟配置: {width, height, deviceScaleFactor}')
@@ -41,7 +42,7 @@ class Task(Base):
     completed_at = Column(DateTime, nullable=True, comment='完成时间')
 
     def __repr__(self):
-        return f"<Task(task_no={self.task_no}, status={self.status})>"
+        return f"<Task(task_no={self.task_no}, task_name={self.task_name}, status={self.status})>"
 
     @property
     def is_locked(self) -> bool:

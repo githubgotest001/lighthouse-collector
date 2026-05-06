@@ -51,9 +51,15 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title=settings.APP_NAME,
+    title="Lighthouse Collector API",
     version=settings.APP_VERSION,
-    description="分布式 Lighthouse 性能采集系统 API",
+    description="分布式 Lighthouse 网页性能采集系统 API\n\n"
+                "## 模块说明\n"
+                "- **客户端管理**：采集节点注册、心跳、信息更新\n"
+                "- **任务管理**：采集任务的创建、抢占、状态更新\n"
+                "- **页面管理**：采集页面详情与状态更新\n"
+                "- **报告管理**：Lighthouse 报告上传与自动解析\n"
+                "- **数据分析**：统计摘要、趋势、审计通过率、页面聚合、对比分析\n",
     root_path=settings.ROOT_PATH,
     lifespan=lifespan,
 )
@@ -113,9 +119,8 @@ app.include_router(reports.router, prefix="/api/reports", tags=["报告管理"])
 app.include_router(analytics.router, prefix="/api/analytics", tags=["数据分析"])
 
 
-@app.get("/")
+@app.get("/", summary="服务信息", description="返回服务名称、版本号和运行状态。")
 async def root():
-    """根路径"""
     return {
         "name": settings.APP_NAME,
         "version": settings.APP_VERSION,
@@ -123,7 +128,6 @@ async def root():
     }
 
 
-@app.get("/health")
+@app.get("/health", summary="健康检查", description="服务健康检查端点，返回 healthy 状态。")
 async def health_check():
-    """健康检查"""
     return {"status": "healthy"}

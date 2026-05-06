@@ -77,7 +77,11 @@ def calc_metric_diff(latest: dict, previous: dict) -> dict:
     return diff
 
 
-@router.get("/summary")
+@router.get(
+    "/summary",
+    summary="统计摘要",
+    description="获取指定时间范围内的 CWV 核心指标统计摘要，返回平均值、P50、P75、P95 等分位数。支持按分类和 URL 筛选。",
+)
 def get_summary(
     days: int = Query(default=7, ge=1, le=90),
     category: Optional[str] = Query(default=None, description="分类筛选: performance / accessibility / best-practices / seo"),
@@ -173,7 +177,11 @@ def get_summary(
     return result
 
 
-@router.get("/trend")
+@router.get(
+    "/trend",
+    summary="趋势数据",
+    description="获取 CWV 指标或分类评分的时间序列趋势。默认返回 CWV 指标趋势，指定 category 时返回对应分类评分趋势。支持按 URL 筛选。",
+)
 def get_trend(
     days: int = Query(default=7, ge=1, le=90),
     category: Optional[str] = Query(default=None, description="分类评分趋势: performance / accessibility / best-practices / seo"),
@@ -238,7 +246,11 @@ def get_trend(
     }
 
 
-@router.get("/audit-pass-rate")
+@router.get(
+    "/audit-pass-rate",
+    summary="审计项通过率",
+    description="查询指定审计项在给定时间范围内的通过率。通过率 = 评分为 1.0 的报告数 / 总报告数。支持按 URL 筛选。",
+)
 def get_audit_pass_rate(
     audit_id: str = Query(..., description="审计项 ID"),
     days: int = Query(default=7, ge=1, le=90),
@@ -273,7 +285,11 @@ def get_audit_pass_rate(
     }
 
 
-@router.get("/pages-overview")
+@router.get(
+    "/pages-overview",
+    summary="页面列表聚合",
+    description="以 URL+设备类型 为分组，聚合 CWV 指标，含最新值、环比趋势和 CWV 评级状态。支持 URL 关键词搜索、设备类型筛选、多种排序字段和分页。",
+)
 def get_pages_overview(
     url_keyword: Optional[str] = Query(default=None, description="URL 关键词搜索"),
     device_type: Optional[str] = Query(default=None, description="设备类型: desktop / mobile"),
@@ -368,7 +384,11 @@ def get_pages_overview(
     }
 
 
-@router.get("/page-comparison")
+@router.get(
+    "/page-comparison",
+    summary="单页面历史对比",
+    description="对同一 URL 跨任务的采集结果进行历史对比，按时间倒序返回记录，自动计算相邻两次采集的指标差异（diff）。",
+)
 def get_page_comparison(
     url: str = Query(..., description="页面 URL（精确匹配）"),
     device_type: Optional[str] = Query(default=None, description="设备类型: desktop / mobile"),
@@ -444,7 +464,11 @@ def get_page_comparison(
     }
 
 
-@router.get("/page-detail/{page_id}")
+@router.get(
+    "/page-detail/{page_id}",
+    summary="页面详细报告",
+    description="获取页面完整的 Lighthouse 报告数据，包括：CWV 核心指标、四大分类评分、失败审计项（score<1，opportunity 类型优先排序）、优化建议（按节省时间降序）、CWV 评级（按 Google 阈值：good/needs-improvement/poor）。",
+)
 def get_page_detail(
     page_id: int,
     db: Session = Depends(get_db_session),
@@ -545,7 +569,11 @@ def get_page_detail(
     return result
 
 
-@router.get("/task-comparison")
+@router.get(
+    "/task-comparison",
+    summary="多任务横向对比",
+    description="对比多个任务的公共 URL 集合性能数据，以第一个任务为基准计算各指标差值（delta）。典型场景：对比不同区域节点采集同一批 URL 的性能差异。",
+)
 def get_task_comparison(
     task_nos: str = Query(..., description="逗号分隔的任务编号列表"),
     url: Optional[str] = Query(default=None, description="只对比某个 URL"),
@@ -572,6 +600,7 @@ def get_task_comparison(
         if t:
             tasks_info.append({
                 "task_no": t.task_no,
+                "task_name": t.task_name,
                 "created_at": t.created_at.isoformat() if t.created_at else None,
                 "region": client_region_map.get(t.client_id) if t.client_id else None,
                 "device_type": t.device_type,

@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS lhr_client (
 CREATE TABLE IF NOT EXISTS lhr_task (
     id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '自增主键',
     task_no VARCHAR(20) NOT NULL UNIQUE COMMENT '任务编号: yyyymmddnnn',
+    task_name VARCHAR(200) COMMENT '任务名称',
     device_type VARCHAR(20) DEFAULT 'desktop' COMMENT '设备类型: desktop/mobile',
     throttling_profile VARCHAR(20) DEFAULT 'SimulatedSlow4G' COMMENT '节流配置',
     screen_emulation JSON COMMENT '屏幕模拟配置: {width, height, deviceScaleFactor}',
@@ -38,7 +39,8 @@ CREATE TABLE IF NOT EXISTS lhr_task (
     completed_at DATETIME COMMENT '完成时间',
     INDEX idx_task_status (status),
     INDEX idx_task_client (client_id),
-    INDEX idx_task_created (created_at)
+    INDEX idx_task_created (created_at),
+    INDEX idx_task_name (task_name)
 ) COMMENT = '采集任务主表，URL 信息由 lhr_page 维护';
 
 -- ============================================
@@ -73,6 +75,7 @@ CREATE TABLE IF NOT EXISTS lhr_raw_report (
     id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '自增主键',
     task_id BIGINT NOT NULL COMMENT '关联任务 ID',
     task_no VARCHAR(20) NOT NULL COMMENT '关联任务编号',
+    task_name VARCHAR(200) NOT NULL COMMENT '任务名称',
     client_id BIGINT NOT NULL COMMENT '采集客户端 ID',
     page_id BIGINT COMMENT '关联页面 ID',
     raw_report JSON NOT NULL COMMENT '完整 Lighthouse JSON 报告',

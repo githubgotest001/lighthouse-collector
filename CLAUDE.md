@@ -140,6 +140,7 @@ curl -H "X-API-Key: your-api-key" http://localhost:8000/api/clients/list
 
 ### Task（采集任务）
 - task_no格式：yyyymmdd + 3位序号（每日重置）
+- task_name：可选的任务名称（VARCHAR 200）
 - 支持设备类型：desktop / mobile
 - 状态流转：pending → assigned → running → completed / failed
 - **URL 不在 Task 上**，统一由 Page 表维护

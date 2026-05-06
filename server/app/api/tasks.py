@@ -16,13 +16,19 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.post("/create", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/create",
+    response_model=TaskResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="创建任务",
+    description="创建单个采集任务，自动生成 task_no（yyyymmddnnn 格式）。可通过 url 字段或 pages 列表指定目标页面，省略 pages 时自动基于 url 创建单条页面记录。",
+)
 def create_task(task_data: TaskCreate, db: Session = Depends(get_db_session)):
-    """创建单个采集任务（自动生成 taskNo 和 page）"""
     pages_data = [p.model_dump(exclude_none=True) for p in task_data.pages] if task_data.pages else None
     task, pages = TaskService.create_task(
         db=db,
         default_url=task_data.url,
+        task_name=task_data.task_name,
         priority=task_data.priority,
         device_type=task_data.device_type,
         throttling_profile=task_data.throttling_profile,
@@ -33,15 +39,24 @@ def create_task(task_data: TaskCreate, db: Session = Depends(get_db_session)):
     return task
 
 
-@router.post("/batch", response_model=List[TaskResponse], status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/batch",
+    response_model=List[TaskResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="批量创建任务",
+    description="批量创建采集任务，每个 URL 对应一个任务。可选择性提供 task_names 列表为每个任务指定名称。所有任务共享相同的 device_type、throttling_profile、screen_emulation 和 pages 配置。",
+)
 def create_tasks_batch(batch_data: TaskBatchCreate, db: Session = Depends(get_db_session)):
-    """批量创建采集任务"""
     pages_data = [p.model_dump(exclude_none=True) for p in batch_data.pages] if batch_data.pages else None
     tasks = []
-    for url in batch_data.urls:
+    for i, url in enumerate(batch_data.urls):
+        task_name = None
+        if batch_data.task_names and i < len(batch_data.task_names):
+            task_name = batch_data.task_names[i]
         task, pages = TaskService.create_task(
             db=db,
             default_url=url,
+            task_name=task_name,
             priority=batch_data.priority,
             device_type=batch_data.device_type,
             throttling_profile=batch_data.throttling_profile,
@@ -53,9 +68,13 @@ def create_tasks_batch(batch_data: TaskBatchCreate, db: Session = Depends(get_db
     return tasks
 
 
-@router.post("/claim", response_model=List[TaskResponse])
+@router.post(
+    "/claim",
+    response_model=List[TaskResponse],
+    summary="抢占任务",
+    description="Collector 节点抢占待执行任务。使用 FOR UPDATE SKIP LOCKED 行级锁，多节点并发抢占同一任务时只有一个成功。按优先级降序、创建时间升序分配。",
+)
 def claim_tasks(claim_data: TaskClaim, db: Session = Depends(get_db_session)):
-    """抢占任务"""
     logger.info(f"Client {claim_data.client_id} claiming {claim_data.count} tasks")
 
     client = db.query(Client).filter(Client.id == claim_data.client_id).first()
@@ -63,16 +82,18 @@ def claim_tasks(claim_data: TaskClaim, db: Session = Depends(get_db_session)):
         logger.warning(f"Claim request from unknown client: {claim_data.client_id}")
         raise HTTPException(status_code=404, detail="Client not found")
 
-    # 使用任务服务来抢占任务，避免重复逻辑
     tasks, _ = TaskService.claim_tasks(db, claim_data.client_id, claim_data.count)
 
     logger.info(f"Client {claim_data.client_id} claimed {len(tasks)} tasks")
     return tasks
 
 
-# 固定路径必须在动态路径 /{task_no}/pages 和 /{task_id} 之前
-
-@router.get("/list", response_model=TaskListResponse)
+@router.get(
+    "/list",
+    response_model=TaskListResponse,
+    summary="任务列表",
+    description="获取任务列表，支持按状态和客户端 ID 筛选，返回总数和分页数据。",
+)
 def list_tasks(
     skip: int = 0,
     limit: int = 100,
@@ -80,7 +101,6 @@ def list_tasks(
     client_id: int = None,
     db: Session = Depends(get_db_session)
 ):
-    """获取任务列表（支持筛选）"""
     query = db.query(Task)
 
     if status_filter:
@@ -95,9 +115,13 @@ def list_tasks(
     return TaskListResponse(total=total, items=items)
 
 
-@router.get("/detail/no/{task_no}", response_model=TaskResponse)
+@router.get(
+    "/detail/no/{task_no}",
+    response_model=TaskResponse,
+    summary="按任务编号查详情",
+    description="根据 task_no（如 20260417001）获取任务详情。",
+)
 def get_task_by_no(task_no: str, db: Session = Depends(get_db_session)):
-    """获取任务详情（按 task_no）"""
     task = db.query(Task).filter(Task.task_no == task_no).first()
     if not task:
         logger.warning(f"Task not found: {task_no}")
@@ -105,11 +129,13 @@ def get_task_by_no(task_no: str, db: Session = Depends(get_db_session)):
     return task
 
 
-# ---- 以下为 collector 调用的接口，参数统一使用 task_no ----
-
-@router.get("/{task_no}/pages", response_model=List[PageResponse])
+@router.get(
+    "/{task_no}/pages",
+    response_model=List[PageResponse],
+    summary="获取任务关联页面",
+    description="获取指定任务编号关联的所有页面列表，每个页面包含 URL、状态、设备类型等信息。",
+)
 def get_task_pages(task_no: str, db: Session = Depends(get_db_session)):
-    """获取任务关联的页面列表"""
     task = db.query(Task).filter(Task.task_no == task_no).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -117,13 +143,17 @@ def get_task_pages(task_no: str, db: Session = Depends(get_db_session)):
     return pages
 
 
-@router.post("/{task_no}/status", response_model=TaskResponse)
+@router.post(
+    "/{task_no}/status",
+    response_model=TaskResponse,
+    summary="更新任务状态",
+    description="更新任务及其所有关联页面的状态。状态变为 running 时记录开始时间，变为 completed/failed 时记录完成时间。可同时附带 error_message。",
+)
 def update_task_status(
     task_no: str,
     update_data: TaskUpdate,
     db: Session = Depends(get_db_session)
 ):
-    """更新任务状态"""
     task = db.query(Task).filter(Task.task_no == task_no).first()
     if not task:
         logger.warning(f"Task not found for status update: {task_no}")
@@ -158,11 +188,13 @@ def update_task_status(
     return task
 
 
-# 数字 ID 的 detail 放在所有 /{task_no}* 之后，避免冲突
-
-@router.get("/detail/{task_id}", response_model=TaskResponse)
+@router.get(
+    "/detail/{task_id}",
+    response_model=TaskResponse,
+    summary="按数字ID查详情",
+    description="根据任务数字 ID 获取任务详情。",
+)
 def get_task(task_id: int, db: Session = Depends(get_db_session)):
-    """获取任务详情（按数字 ID）"""
     task = db.query(Task).filter(Task.id == task_id).first()
     if not task:
         logger.warning(f"Task not found: {task_id}")

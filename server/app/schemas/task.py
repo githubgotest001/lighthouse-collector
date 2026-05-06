@@ -7,6 +7,7 @@ from app.schemas.page import TaskPageCreateRequest
 
 class TaskCreate(BaseModel):
     url: Optional[str] = Field(None, max_length=500, description="页面 URL（作为 Page 的默认 URL）")
+    task_name: Optional[str] = Field(None, max_length=200, description="任务名称")
     priority: int = Field(default=0, ge=0, le=100, description="优先级")
     device_type: DeviceType = Field(default=DeviceType.DESKTOP, description="设备类型")
     throttling_profile: str = Field(default="SimulatedSlow4G", description="节流配置")
@@ -19,6 +20,7 @@ class TaskCreate(BaseModel):
 
 class TaskBatchCreate(BaseModel):
     urls: List[str] = Field(..., min_length=1, max_length=100, description="URL 列表（每个 URL 创建一个任务）")
+    task_names: Optional[List[str]] = Field(None, max_length=100, description="任务名称列表（可选，每个 URL 对应一个名称）")
     priority: int = Field(default=0, ge=0, le=100, description="优先级")
     device_type: DeviceType = Field(default=DeviceType.DESKTOP, description="设备类型")
     throttling_profile: str = Field(default="SimulatedSlow4G", description="节流配置")
@@ -42,6 +44,7 @@ class TaskClaim(BaseModel):
 class TaskResponse(BaseModel):
     id: int
     task_no: str
+    task_name: Optional[str] = None
     device_type: DeviceType
     throttling_profile: str
     screen_emulation: Optional[Dict[str, Any]] = None

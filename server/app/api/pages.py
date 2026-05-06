@@ -12,9 +12,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.get("/{page_id}", response_model=PageResponse)
+@router.get(
+    "/{page_id}",
+    response_model=PageResponse,
+    summary="页面详情",
+    description="根据页面 ID 获取页面详情，包括 URL、状态、设备类型、关联报告 ID 等信息。",
+)
 def get_page(page_id: int, db: Session = Depends(get_db_session)):
-    """获取页面详情"""
     page = TaskService.get_page_by_id(db, page_id)
     if not page:
         logger.warning(f"Page not found: {page_id}")
@@ -22,13 +26,17 @@ def get_page(page_id: int, db: Session = Depends(get_db_session)):
     return page
 
 
-@router.post("/{page_id}/status", response_model=PageResponse)
+@router.post(
+    "/{page_id}/status",
+    response_model=PageResponse,
+    summary="更新页面状态",
+    description="更新页面采集状态，支持同时设置 report_id 和 error_message。状态变为 running 时记录开始时间，变为 completed/failed 时记录完成时间。",
+)
 def update_page_status(
     page_id: int,
     update_data: PageUpdate,
     db: Session = Depends(get_db_session)
 ):
-    """更新页面采集状态"""
     page = TaskService.get_page_by_id(db, page_id)
     if not page:
         logger.warning(f"Page not found: {page_id}")

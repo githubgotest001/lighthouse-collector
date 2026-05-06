@@ -13,9 +13,14 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.post("/register", response_model=ClientResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=ClientResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="注册客户端",
+    description="注册或更新采集客户端，以 MAC 地址为唯一标识。MAC 已存在则更新为 ONLINE 并刷新心跳，新 MAC 则创建记录。",
+)
 def register_client(client_data: ClientCreate, db: Session = Depends(get_db_session)):
-    """注册或更新客户端 (以 mac_address 为唯一标识)"""
     client, is_new = ClientService.register(db, client_data)
     if is_new:
         logger.info(f"New client registered: mac={client.mac_address}, id={client.id}")
@@ -24,9 +29,13 @@ def register_client(client_data: ClientCreate, db: Session = Depends(get_db_sess
     return client
 
 
-@router.post("/heartbeat", response_model=ClientResponse)
+@router.post(
+    "/heartbeat",
+    response_model=ClientResponse,
+    summary="客户端心跳",
+    description="接收客户端心跳上报，刷新最后心跳时间。若客户端不存在则返回 404。",
+)
 def heartbeat(heartbeat_data: ClientHeartbeat, db: Session = Depends(get_db_session)):
-    """接收客户端心跳"""
     client = ClientService.heartbeat(db, heartbeat_data.mac_address)
     if not client:
         raise HTTPException(
@@ -36,13 +45,17 @@ def heartbeat(heartbeat_data: ClientHeartbeat, db: Session = Depends(get_db_sess
     return client
 
 
-@router.post("/update", response_model=ClientResponse)
+@router.post(
+    "/update",
+    response_model=ClientResponse,
+    summary="更新客户端信息",
+    description="根据 MAC 地址更新客户端的名称、区域或状态信息。",
+)
 def update_client(
     mac_address: str,
     update_data: ClientUpdate,
     db: Session = Depends(get_db_session)
 ):
-    """更新客户端信息"""
     client = ClientService.get_by_mac(db, mac_address)
     if not client:
         raise HTTPException(status_code=404, detail="Client not found")
@@ -64,16 +77,18 @@ def update_client(
         raise HTTPException(status_code=400, detail="Client MAC address already exists")
 
 
-# 固定路径必须在动态路径 /{client_id} 之前
-
-@router.get("/list", response_model=List[ClientResponse])
+@router.get(
+    "/list",
+    response_model=List[ClientResponse],
+    summary="客户端列表",
+    description="获取客户端列表，支持按在线状态筛选，支持分页。",
+)
 def list_clients(
     skip: int = 0,
     limit: int = 100,
     status_filter: ClientStatus = None,
     db: Session = Depends(get_db_session)
 ):
-    """获取客户端列表"""
     query = db.query(Client)
     if status_filter:
         query = query.filter(Client.status == status_filter)
@@ -82,9 +97,13 @@ def list_clients(
     return clients
 
 
-@router.get("/{client_id}", response_model=ClientResponse)
+@router.get(
+    "/{client_id}",
+    response_model=ClientResponse,
+    summary="客户端详情",
+    description="根据客户端数字 ID 获取客户端详情信息。",
+)
 def get_client(client_id: int, db: Session = Depends(get_db_session)):
-    """获取客户端详情"""
     client = ClientService.get_by_id(db, client_id)
     if not client:
         raise HTTPException(status_code=404, detail="Client not found")

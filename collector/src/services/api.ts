@@ -34,6 +34,7 @@ export interface PageInfo {
 export interface Task {
   id: number;
   task_no: string;
+  task_name: string | null;
   status: string;
   client_id: number | null;
   priority: number;

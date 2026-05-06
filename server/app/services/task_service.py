@@ -43,6 +43,7 @@ class TaskService:
     def create_task(
         db: Session,
         default_url: str = "",
+        task_name: Optional[str] = None,
         priority: int = 0,
         device_type: DeviceType = DeviceType.DESKTOP,
         throttling_profile: str = "SimulatedSlow4G",
@@ -51,7 +52,7 @@ class TaskService:
     ) -> Tuple[Task, List[Page]]:
         """创建任务及关联页面"""
         logger.info(
-            f"[create_task] 接收参数 | default_url={default_url} | priority={priority} | device_type={device_type} | "
+            f"[create_task] 接收参数 | default_url={default_url} | task_name={task_name} | priority={priority} | device_type={device_type} | "
             f"throttling_profile={throttling_profile} | screen_emulation={screen_emulation} | "
             f"pages_data={pages_data}"
         )
@@ -59,6 +60,7 @@ class TaskService:
 
         task = Task(
             task_no=task_no,
+            task_name=task_name,
             priority=priority,
             device_type=device_type,
             throttling_profile=throttling_profile,

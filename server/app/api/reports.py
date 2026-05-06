@@ -14,7 +14,13 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-@router.post("/upload", response_model=ReportUploadResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/upload",
+    response_model=ReportUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="上报Lighthouse报告",
+    description="Collector 上报 Lighthouse 采集结果。支持 Gzip 压缩传输（Content-Encoding: gzip），Server 自动解压并将 LHR JSON 拆分写入 5 张表：原始报告、CWV 指标、分类评分、审计明细、优化建议。同时更新关联页面的状态为 completed。",
+)
 async def upload_report(request: Request, db: Session = Depends(get_db_session)):
     try:
         json_data = getattr(request, "_json", None)
@@ -78,9 +84,6 @@ async def upload_report(request: Request, db: Session = Depends(get_db_session))
                 page.status = TaskStatus.COMPLETED
                 page.report_id = raw.id
                 page.completed_at = datetime.utcnow()
-
-        # task.status = TaskStatus.COMPLETED
-        # task.completed_at = datetime.utcnow()
 
         db.commit()
         db.refresh(raw)

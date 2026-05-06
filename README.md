@@ -170,6 +170,7 @@ class Client(Base):
 class Task(Base):
     id = Column(BigInteger, primary_key=True)
     task_no = Column(String(20), unique=True)         # 任务编号: 20260417001
+    task_name = Column(String(200))                   # 任务名称（可选）
     device_type = Column(Enum(DeviceType))            # desktop / mobile
     throttling_profile = Column(String(20))            # 节流配置
     screen_emulation = Column(JSON)                   # 屏幕模拟配置
