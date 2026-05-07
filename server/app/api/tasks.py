@@ -33,6 +33,7 @@ router = APIRouter()
 )
 def create_task(task_data: TaskCreate, db: Session = Depends(get_db_session)):
     pages_data = [p.model_dump(exclude_none=True) for p in task_data.pages] if task_data.pages else None
+    pages_count = len(pages_data) if pages_data else 1
     task, pages = TaskService.create_task(
         db=db,
         default_url=task_data.url,
@@ -43,37 +44,8 @@ def create_task(task_data: TaskCreate, db: Session = Depends(get_db_session)):
         screen_emulation=task_data.screen_emulation,
         pages_data=pages_data,
     )
-    logger.info(f"Task created: {task.task_no}, {len(pages)} pages")
+    logger.info(f"Task created: {task.task_no}, {pages_count} pages")
     return task
-
-
-@router.post(
-    "/batch",
-    response_model=List[TaskResponse],
-    status_code=status.HTTP_201_CREATED,
-    summary="批量创建任务",
-    description="批量创建采集任务，每个 URL 对应一个任务。可选择性提供 task_names 列表为每个任务指定名称。所有任务共享相同的 device_type、throttling_profile、screen_emulation 和 pages 配置。",
-)
-def create_tasks_batch(batch_data: TaskBatchCreate, db: Session = Depends(get_db_session)):
-    pages_data = [p.model_dump(exclude_none=True) for p in batch_data.pages] if batch_data.pages else None
-    tasks = []
-    for i, url in enumerate(batch_data.urls):
-        task_name = None
-        if batch_data.task_names and i < len(batch_data.task_names):
-            task_name = batch_data.task_names[i]
-        task, pages = TaskService.create_task(
-            db=db,
-            default_url=url,
-            task_name=task_name,
-            priority=batch_data.priority,
-            device_type=batch_data.device_type,
-            throttling_profile=batch_data.throttling_profile,
-            screen_emulation=batch_data.screen_emulation,
-            pages_data=pages_data,
-        )
-        tasks.append(task)
-    logger.info(f"Batch created {len(tasks)} tasks")
-    return tasks
 
 
 @router.post(
