@@ -66,3 +66,19 @@ class TaskResponse(BaseModel):
 class TaskListResponse(BaseModel):
     total: int
     items: List[TaskResponse]
+
+
+class CmsSiteLinkItem(BaseModel):
+    id: int
+    region_id: int
+    language_id: int
+    url: str
+    path: str
+    slug: str
+    url_position: str
+    gen_type: str
+
+
+class CmsSiteLinkListResponse(BaseModel):
+    total: int
+    items: List[CmsSiteLinkItem]

@@ -52,7 +52,9 @@ cd server
 pip install -r requirements.txt
 
 # 配置 .env
-# DB_HOST, DB_USER, DB_PASSWORD, DB_NAME, API_KEY
+# DB_HOST, DB_USER, DB_PASSWORD, DB_NAME
+# CMS_DB_HOST, CMS_DB_USER, CMS_DB_PASSWORD, CMS_DB_NAME
+# API_KEY
 
 python run.py
 ```
@@ -374,6 +376,7 @@ curl -H "X-API-Key: your-api-key" http://localhost:8000/api/tasks/list
 | `/api/tasks/detail/no/{task_no}` | GET | 按 task_no 查详情 |
 | `/api/tasks/{task_no}/status` | POST | 更新任务状态（含 error_message） |
 | `/api/tasks/{task_no}/pages` | GET | 获取关联页面列表 |
+| `/api/tasks/import/cms-site-links` | GET | 从 CMS 数据源查询 URL 列表（支持一键导入） |
 
 ### 页面
 
@@ -381,6 +384,28 @@ curl -H "X-API-Key: your-api-key" http://localhost:8000/api/tasks/list
 |------|------|------|
 | `/api/pages/{page_id}` | GET | 页面详情 |
 | `/api/pages/{page_id}/status` | POST | 更新页面状态（status/report_id/error_message） |
+
+#### 一键导入 URL（CMS）
+
+`GET /api/tasks/import/cms-site-links`
+
+用于创建采集任务前，从 CMS 数据源表 `cms_site_link` 拉取 URL 列表，前端可直接选择并导入到任务创建表单。
+
+支持查询参数：
+- `region_id`（可选，区域 ID）
+- `language_id`（可选，语言 ID）
+- `url_position`（可选，URL 位置：`home/activity/product/blog`）
+- `keyword`（可选，模糊匹配 `url/path/slug`）
+
+返回字段：
+- `id`
+- `region_id`
+- `language_id`
+- `url`
+- `path`
+- `slug`
+- `url_position`
+- `gen_type`
 
 ### 报告
 
@@ -528,6 +553,11 @@ Collector 上报时 Gzip 压缩 LHR JSON，请求头 `Content-Encoding: gzip`，
 | `DB_USER` | 否 | root | 用户名 |
 | `DB_PASSWORD` | 否 | (空) | 密码 |
 | `DB_NAME` | 否 | auto_test | 数据库名 |
+| `CMS_DB_HOST` | 否 | localhost | CMS MySQL 主机 |
+| `CMS_DB_PORT` | 否 | 3306 | CMS MySQL 端口 |
+| `CMS_DB_USER` | 否 | root | CMS MySQL 用户名 |
+| `CMS_DB_PASSWORD` | 否 | (空) | CMS MySQL 密码 |
+| `CMS_DB_NAME` | 否 | auto_test | CMS 数据库名（查询 `cms_site_link`） |
 | `API_KEY` | 否 | your-secret-api-key-change-in-production | API 密钥 |
 | `ROOT_PATH` | 否 | (空) | 反向代理路径（如部署在 /lhr-coll-server 下则设为 /lhr-coll-server） |
 | `TASK_LOCK_TIMEOUT` | 否 | 300 | 任务锁定超时（秒） |

@@ -5,10 +5,18 @@ from datetime import datetime
 from typing import List, Optional
 import logging
 
-from app.api.deps import get_db_session
+from app.api.deps import get_db_session, get_cms_db_session
 from app.models.task import Task, Page, TaskStatus, DeviceType
 from app.models.client import Client
-from app.schemas.task import TaskCreate, TaskResponse, TaskUpdate, TaskClaim, TaskBatchCreate, TaskListResponse
+from app.schemas.task import (
+    TaskCreate,
+    TaskResponse,
+    TaskUpdate,
+    TaskClaim,
+    TaskBatchCreate,
+    TaskListResponse,
+    CmsSiteLinkListResponse,
+)
 from app.schemas.page import PageResponse
 from app.services.task_service import TaskService
 
@@ -200,3 +208,74 @@ def get_task(task_id: int, db: Session = Depends(get_db_session)):
         logger.warning(f"Task not found: {task_id}")
         raise HTTPException(status_code=404, detail="Task not found")
     return task
+
+
+@router.get(
+    "/import/cms-site-links",
+    response_model=CmsSiteLinkListResponse,
+    summary="查询 CMS 站点链接",
+    description="从 CMS 数据源查询 cms_site_link 表，支持按 region_id、language_id、url_position 和关键词筛选，用于创建任务时一键导入 URL。",
+)
+def list_cms_site_links(
+    region_id: Optional[int] = Query(None, ge=1, description="区域 ID"),
+    language_id: Optional[int] = Query(None, ge=1, description="语言 ID"),
+    url_position: Optional[str] = Query(None, description="URL 位置（home/activity/product/blog）"),
+    keyword: Optional[str] = Query(None, description="URL/路径/slug 关键词模糊匹配"),
+    cms_db: Session = Depends(get_cms_db_session),
+):
+    try:
+        where_clauses = [
+            "deleted = b'0'",
+        ]
+        params = {}
+
+        if region_id is not None:
+            where_clauses.append("region_id = :region_id")
+            params["region_id"] = region_id
+
+        if language_id is not None:
+            where_clauses.append("language_id = :language_id")
+            params["language_id"] = language_id
+
+        if url_position:
+            where_clauses.append("url_position = :url_position")
+            params["url_position"] = url_position
+
+        if keyword:
+            where_clauses.append("(url LIKE :keyword OR path LIKE :keyword OR slug LIKE :keyword)")
+            params["keyword"] = f"%{keyword}%"
+
+        where_sql = " AND ".join(where_clauses)
+
+        count_sql = text(f"SELECT COUNT(1) AS total FROM cms_site_link WHERE {where_sql}")
+        total = cms_db.execute(count_sql, params).scalar() or 0
+
+        data_sql = text(
+            f"""
+            SELECT
+                id,
+                region_id,
+                language_id,
+                url,
+                path,
+                slug,
+                url_position,
+                gen_type
+            FROM cms_site_link
+            WHERE {where_sql}
+            ORDER BY id DESC
+            """
+        )
+        rows = cms_db.execute(data_sql, params).mappings().all()
+        items = [dict(row) for row in rows]
+
+        logger.info(
+            "Fetched cms_site_link: region_id=%s language_id=%s count=%s",
+            region_id,
+            language_id,
+            len(items),
+        )
+        return {"total": total, "items": items}
+    except Exception as exc:
+        logger.error("Failed to query cms_site_link: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to query cms_site_link")

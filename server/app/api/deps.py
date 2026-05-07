@@ -2,7 +2,7 @@ from fastapi import Depends, HTTPException, Header
 from typing import Optional
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import get_db, get_cms_db
 from app.models.client import Client
 from app.config import get_settings
 
@@ -12,6 +12,12 @@ settings = get_settings()
 def get_db_session():
     """获取数据库会话"""
     with get_db() as db:
+        yield db
+
+
+def get_cms_db_session():
+    """获取 CMS 数据源会话"""
+    with get_cms_db() as db:
         yield db
 
 

@@ -21,6 +21,20 @@ class Settings(BaseSettings):
     def DB_URL(self) -> str:
         return f"mysql+pymysql://{self.DB_USER}:{self.DB_PASSWORD}@{self.DB_HOST}:{self.DB_PORT}/{self.DB_NAME}"
 
+    # CMS MySQL 配置（用于一键导入 URL）
+    CMS_DB_HOST: str = "localhost"
+    CMS_DB_PORT: int = 3306
+    CMS_DB_USER: str = "root"
+    CMS_DB_PASSWORD: str = ""
+    CMS_DB_NAME: str = "auto_test"
+
+    @property
+    def CMS_DB_URL(self) -> str:
+        return (
+            f"mysql+pymysql://{self.CMS_DB_USER}:{self.CMS_DB_PASSWORD}"
+            f"@{self.CMS_DB_HOST}:{self.CMS_DB_PORT}/{self.CMS_DB_NAME}"
+        )
+
     # 任务配置
     TASK_LOCK_TIMEOUT: int = 300  # 任务锁定超时时间（秒）
     TASK_MAX_RETRIES: int = 3  # 任务最大重试次数
