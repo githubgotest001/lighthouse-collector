@@ -18,12 +18,33 @@ CREATE TABLE IF NOT EXISTS lhr_client (
 ) COMMENT = '采集客户端/节点注册信息';
 
 -- ============================================
+-- 采集组主表
+-- ============================================
+CREATE TABLE IF NOT EXISTS lhr_task_group (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '自增主键',
+    group_no VARCHAR(24) NOT NULL UNIQUE COMMENT '组编号: Gyyyymmddnnn',
+    group_name VARCHAR(200) COMMENT '采集组名称',
+    repeat_count INTEGER NOT NULL DEFAULT 1 COMMENT '重复采集次数',
+    status VARCHAR(20) DEFAULT 'pending' COMMENT '采集组状态: pending/running/completed/failed',
+    priority INTEGER DEFAULT 0 COMMENT '优先级 (0-100)',
+    device_type VARCHAR(20) DEFAULT 'desktop' COMMENT '设备类型: desktop/mobile',
+    throttling_profile VARCHAR(20) DEFAULT 'SimulatedSlow4G' COMMENT '节流配置',
+    screen_emulation JSON COMMENT '屏幕模拟配置',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    completed_at DATETIME COMMENT '完成时间',
+    INDEX idx_group_no (group_no),
+    INDEX idx_group_status (status),
+    INDEX idx_group_created (created_at)
+) COMMENT = '采集组主表，管理一次创建多次重复采集任务的编排信息';
+
+-- ============================================
 -- 采集任务表
 -- ============================================
 CREATE TABLE IF NOT EXISTS lhr_task (
     id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '自增主键',
     task_no VARCHAR(20) NOT NULL UNIQUE COMMENT '任务编号: yyyymmddnnn',
     task_name VARCHAR(200) COMMENT '任务名称',
+    group_no VARCHAR(24) COMMENT '所属采集组编号 (关联 lhr_task_group.group_no，无外键)',
     device_type VARCHAR(20) DEFAULT 'desktop' COMMENT '设备类型: desktop/mobile',
     throttling_profile VARCHAR(20) DEFAULT 'SimulatedSlow4G' COMMENT '节流配置',
     screen_emulation JSON COMMENT '屏幕模拟配置: {width, height, deviceScaleFactor}',
@@ -40,8 +61,27 @@ CREATE TABLE IF NOT EXISTS lhr_task (
     INDEX idx_task_status (status),
     INDEX idx_task_client (client_id),
     INDEX idx_task_created (created_at),
-    INDEX idx_task_name (task_name)
+    INDEX idx_task_name (task_name),
+    INDEX idx_task_group (group_no)
 ) COMMENT = '采集任务主表，URL 信息由 lhr_page 维护';
+
+-- ============================================
+-- 采集组-任务映射表
+-- ============================================
+CREATE TABLE IF NOT EXISTS lhr_task_group_item (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '自增主键',
+    group_no VARCHAR(24) NOT NULL COMMENT '采集组编号',
+    task_id BIGINT NOT NULL COMMENT '任务 ID',
+    task_no VARCHAR(20) NOT NULL COMMENT '任务编号',
+    run_seq INTEGER NOT NULL COMMENT '第几次采集，从 1 开始',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    CONSTRAINT uq_group_task UNIQUE (group_no, task_id),
+    CONSTRAINT uq_group_run_seq UNIQUE (group_no, run_seq),
+    INDEX idx_group_item_group (group_no),
+    INDEX idx_group_item_task (task_id),
+    INDEX idx_group_item_task_no (task_no),
+    INDEX idx_group_item_created (created_at)
+) COMMENT = '采集组与任务映射表，一次组任务可包含多个子任务';
 
 -- ============================================
 -- 采集页面表

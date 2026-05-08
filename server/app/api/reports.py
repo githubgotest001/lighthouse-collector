@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.orm import Session
+from sqlalchemy import update
 from typing import Optional
 import logging
 from datetime import datetime
@@ -9,6 +10,7 @@ from app.models.task import Task, Page, TaskStatus
 from app.models.lighthouse_report import LhrRawReport, LhrCwvMetrics, LhrCategoryScore, LhrAuditResult, LhrOpportunity
 from app.schemas.lighthouse import ReportUpload, ReportUploadResponse
 from app.utils.lhr_parser import LHRParser
+from app.services.task_group_service import TaskGroupService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -53,6 +55,9 @@ async def upload_report(request: Request, db: Session = Depends(get_db_session))
         db.flush()
 
         cwv_data = LHRParser.parse_cwv_metrics(raw_report)
+        categories_data = LHRParser.parse_categories(raw_report)
+        audits_data = LHRParser.parse_audits(raw_report)
+        opportunities_data = LHRParser.parse_opportunities(raw_report)
         cwv = LhrCwvMetrics(
             report_id=raw.id,
             task_id=report_data.task_id,
@@ -63,32 +68,57 @@ async def upload_report(request: Request, db: Session = Depends(get_db_session))
         )
         db.add(cwv)
 
-        for cat_data in LHRParser.parse_categories(raw_report):
-            db.add(LhrCategoryScore(report_id=raw.id, **cat_data))
+        if categories_data:
+            db.bulk_insert_mappings(
+                LhrCategoryScore,
+                [{"report_id": raw.id, **cat_data} for cat_data in categories_data],
+            )
+        if audits_data:
+            db.bulk_insert_mappings(
+                LhrAuditResult,
+                [{"report_id": raw.id, **audit_data} for audit_data in audits_data],
+            )
+        if opportunities_data:
+            db.bulk_insert_mappings(
+                LhrOpportunity,
+                [{"report_id": raw.id, **opp_data} for opp_data in opportunities_data],
+            )
 
-        for audit_data in LHRParser.parse_audits(raw_report):
-            db.add(LhrAuditResult(report_id=raw.id, **audit_data))
-
-        for opp_data in LHRParser.parse_opportunities(raw_report):
-            db.add(LhrOpportunity(report_id=raw.id, **opp_data))
-
+        now = datetime.utcnow()
         if report_data.page_id is not None:
-            page = db.query(Page).filter(Page.id == report_data.page_id).first()
-            if page:
-                page.status = TaskStatus.COMPLETED
-                page.report_id = raw.id
-                page.completed_at = datetime.utcnow()
+            db.execute(
+                update(Page)
+                .where(Page.id == report_data.page_id)
+                .values(
+                    status=TaskStatus.COMPLETED,
+                    report_id=raw.id,
+                    completed_at=now,
+                )
+            )
         else:
-            pages = db.query(Page).filter(Page.task_no == task.task_no).all()
-            for page in pages:
-                page.status = TaskStatus.COMPLETED
-                page.report_id = raw.id
-                page.completed_at = datetime.utcnow()
+            db.execute(
+                update(Page)
+                .where(Page.task_no == task.task_no)
+                .values(
+                    status=TaskStatus.COMPLETED,
+                    report_id=raw.id,
+                    completed_at=now,
+                )
+            )
 
         db.commit()
-        db.refresh(raw)
 
-        logger.info(f"Report uploaded for task {task.task_no}, report_id={raw.id}")
+        # 刷新采集组状态（若该任务属于某个组）
+        TaskGroupService.refresh_group_status_by_task(db, task)
+
+        logger.info(
+            "Report uploaded for task %s, report_id=%s, categories=%s, audits=%s, opportunities=%s",
+            task.task_no,
+            raw.id,
+            len(categories_data),
+            len(audits_data),
+            len(opportunities_data),
+        )
         return ReportUploadResponse(report_id=raw.id, task_no=task.task_no, status="success")
 
     except HTTPException:

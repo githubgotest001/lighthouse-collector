@@ -1,4 +1,4 @@
-from sqlalchemy import Column, BigInteger, String, DateTime, Enum as SQLEnum, Integer, Text, JSON
+from sqlalchemy import Column, BigInteger, String, DateTime, Enum as SQLEnum, Integer, Text, JSON, UniqueConstraint
 from datetime import datetime
 import enum
 
@@ -18,6 +18,35 @@ class DeviceType(str, enum.Enum):
     MOBILE = "mobile"
 
 
+class TaskGroupStatus(str, enum.Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class TaskGroup(Base):
+    __tablename__ = "lhr_task_group"
+    __table_args__ = (
+        {'comment': '采集组主表，管理一次创建多次重复采集任务的编排信息'},
+    )
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment='自增主键')
+    group_no = Column(String(24), unique=True, nullable=False, index=True, comment='组编号: Gyyyymmddnnn')
+    group_name = Column(String(200), nullable=True, comment='采集组名称')
+    repeat_count = Column(Integer, nullable=False, default=1, comment='重复采集次数')
+    status = Column(SQLEnum(TaskGroupStatus), default=TaskGroupStatus.PENDING, index=True, comment='采集组状态')
+    priority = Column(Integer, default=0, comment='优先级 (0-100)')
+    device_type = Column(SQLEnum(DeviceType), default=DeviceType.DESKTOP, comment='设备类型: desktop/mobile')
+    throttling_profile = Column(String(20), default="SimulatedSlow4G", comment='节流配置')
+    screen_emulation = Column(JSON, nullable=True, comment='屏幕模拟配置')
+    created_at = Column(DateTime, default=datetime.utcnow, index=True, comment='创建时间')
+    completed_at = Column(DateTime, nullable=True, comment='完成时间')
+
+    def __repr__(self):
+        return f"<TaskGroup(group_no={self.group_no}, repeat_count={self.repeat_count}, status={self.status})>"
+
+
 class Task(Base):
     __tablename__ = "lhr_task"
     __table_args__ = (
@@ -27,6 +56,7 @@ class Task(Base):
     id = Column(BigInteger, primary_key=True, autoincrement=True, comment='自增主键')
     task_no = Column(String(20), unique=True, nullable=False, index=True, comment='任务编号: yyyymmddnnn')
     task_name = Column(String(200), nullable=True, comment='任务名称')
+    group_no = Column(String(24), nullable=True, index=True, comment='所属采集组编号 (关联 lhr_task_group.group_no，无外键)')
     device_type = Column(SQLEnum(DeviceType), default=DeviceType.DESKTOP, comment='设备类型: desktop/mobile')
     throttling_profile = Column(String(20), default="SimulatedSlow4G", comment='节流配置')
     screen_emulation = Column(JSON, nullable=True, comment='屏幕模拟配置: {width, height, deviceScaleFactor}')
@@ -72,3 +102,22 @@ class Page(Base):
 
     def __repr__(self):
         return f"<Page(task_no={self.task_no}, url={self.url}, status={self.status})>"
+
+
+class TaskGroupItem(Base):
+    __tablename__ = "lhr_task_group_item"
+    __table_args__ = (
+        UniqueConstraint("group_no", "task_id", name="uq_group_task"),
+        UniqueConstraint("group_no", "run_seq", name="uq_group_run_seq"),
+        {'comment': '采集组与任务映射表，一次组任务可包含多个子任务'},
+    )
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment='自增主键')
+    group_no = Column(String(24), nullable=False, index=True, comment='采集组编号')
+    task_id = Column(BigInteger, nullable=False, index=True, comment='任务 ID')
+    task_no = Column(String(20), nullable=False, index=True, comment='任务编号')
+    run_seq = Column(Integer, nullable=False, comment='第几次采集，从 1 开始')
+    created_at = Column(DateTime, default=datetime.utcnow, index=True, comment='创建时间')
+
+    def __repr__(self):
+        return f"<TaskGroupItem(group_no={self.group_no}, task_no={self.task_no}, run_seq={self.run_seq})>"

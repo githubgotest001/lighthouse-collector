@@ -17,8 +17,15 @@ from app.schemas.task import (
     TaskListResponse,
     CmsSiteLinkListResponse,
 )
+from app.schemas.task_group import (
+    TaskGroupCreate,
+    TaskGroupListResponse,
+    TaskGroupResponse,
+    TaskGroupItemResponse,
+)
 from app.schemas.page import PageResponse
 from app.services.task_service import TaskService
+from app.services.task_group_service import TaskGroupService
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -46,6 +53,87 @@ def create_task(task_data: TaskCreate, db: Session = Depends(get_db_session)):
     )
     logger.info(f"Task created: {task.task_no}, {pages_count} pages")
     return task
+
+
+@router.post(
+    "/groups/create",
+    response_model=TaskGroupResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="创建采集组",
+    description="创建采集组并按 repeat_count 自动生成多个子任务。Collector 仍按现有任务维度执行。",
+)
+def create_task_group(group_data: TaskGroupCreate, db: Session = Depends(get_db_session)):
+    pages_data = [p.model_dump(exclude_none=True) for p in group_data.pages] if group_data.pages else None
+    group, _ = TaskGroupService.create_group_and_tasks(
+        db=db,
+        group_name=group_data.group_name,
+        repeat_count=group_data.repeat_count,
+        default_url=group_data.url or "",
+        task_name=group_data.task_name,
+        priority=group_data.priority,
+        device_type=group_data.device_type,
+        throttling_profile=group_data.throttling_profile,
+        screen_emulation=group_data.screen_emulation,
+        pages_data=pages_data,
+    )
+    item_rows = TaskGroupService.get_group_items_with_tasks(db, group.group_no)
+    items = [TaskGroupItemResponse(run_seq=item.run_seq, task=task) for item, task in item_rows]
+    return TaskGroupResponse(
+        group_no=group.group_no,
+        group_name=group.group_name,
+        repeat_count=group.repeat_count,
+        status=group.status,
+        priority=group.priority,
+        device_type=group.device_type,
+        throttling_profile=group.throttling_profile,
+        screen_emulation=group.screen_emulation,
+        created_at=group.created_at,
+        completed_at=group.completed_at,
+        items=items,
+    )
+
+
+@router.get(
+    "/groups/list",
+    response_model=TaskGroupListResponse,
+    summary="采集组列表",
+    description="获取采集组分页列表，含重复次数、状态、创建时间。",
+)
+def list_task_groups(
+    skip: int = 0,
+    limit: int = 50,
+    db: Session = Depends(get_db_session),
+):
+    total, groups = TaskGroupService.list_groups(db, skip=skip, limit=limit)
+    return TaskGroupListResponse(total=total, items=groups)
+
+
+@router.get(
+    "/groups/detail/{group_no}",
+    response_model=TaskGroupResponse,
+    summary="采集组详情",
+    description="根据组编号查询采集组详情，并返回组内子任务。",
+)
+def get_task_group_detail(group_no: str, db: Session = Depends(get_db_session)):
+    group = TaskGroupService.get_group_by_no(db, group_no)
+    if not group:
+        raise HTTPException(status_code=404, detail="Task group not found")
+
+    item_rows = TaskGroupService.get_group_items_with_tasks(db, group.group_no)
+    items = [TaskGroupItemResponse(run_seq=item.run_seq, task=task) for item, task in item_rows]
+    return TaskGroupResponse(
+        group_no=group.group_no,
+        group_name=group.group_name,
+        repeat_count=group.repeat_count,
+        status=group.status,
+        priority=group.priority,
+        device_type=group.device_type,
+        throttling_profile=group.throttling_profile,
+        screen_emulation=group.screen_emulation,
+        created_at=group.created_at,
+        completed_at=group.completed_at,
+        items=items,
+    )
 
 
 @router.post(

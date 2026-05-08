@@ -44,6 +44,7 @@ class TaskResponse(BaseModel):
     id: int
     task_no: str
     task_name: Optional[str] = None
+    group_no: Optional[str] = None
     device_type: DeviceType
     throttling_profile: str
     screen_emulation: Optional[Dict[str, Any]] = None
