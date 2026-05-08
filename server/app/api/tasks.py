@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Optional, Literal
 import logging
 
 from app.api.deps import get_db_session, get_cms_db_session
@@ -52,17 +52,17 @@ def create_task(task_data: TaskCreate, db: Session = Depends(get_db_session)):
     "/claim",
     response_model=List[TaskResponse],
     summary="抢占任务",
-    description="Collector 节点抢占待执行任务。使用 FOR UPDATE SKIP LOCKED 行级锁，多节点并发抢占同一任务时只有一个成功。按优先级降序、创建时间升序分配。",
+    description="Collector 节点抢占待执行任务。每次仅返回 1 个任务（保证 collector 串行处理、避免锁超时被误重置）。使用 FOR UPDATE SKIP LOCKED 行级锁，多节点并发抢占同一任务时只有一个成功。按优先级降序、创建时间升序分配。",
 )
 def claim_tasks(claim_data: TaskClaim, db: Session = Depends(get_db_session)):
-    logger.info(f"Client {claim_data.client_id} claiming {claim_data.count} tasks")
+    logger.info(f"Client {claim_data.client_id} claiming task")
 
     client = db.query(Client).filter(Client.id == claim_data.client_id).first()
     if not client:
         logger.warning(f"Claim request from unknown client: {claim_data.client_id}")
         raise HTTPException(status_code=404, detail="Client not found")
 
-    tasks, _ = TaskService.claim_tasks(db, claim_data.client_id, claim_data.count)
+    tasks, _ = TaskService.claim_tasks(db, claim_data.client_id)
 
     logger.info(f"Client {claim_data.client_id} claimed {len(tasks)} tasks")
     return tasks
@@ -186,13 +186,10 @@ def get_task(task_id: int, db: Session = Depends(get_db_session)):
     "/import/cms-site-links",
     response_model=CmsSiteLinkListResponse,
     summary="查询 CMS 站点链接",
-    description="从 CMS 数据源查询 cms_site_link 表，支持按 region_id、language_id、url_position 和关键词筛选，用于创建任务时一键导入 URL。",
+    description="从 CMS 数据源查询 cms_site_link 表，支持按查询类型选择泰国站、菲律宾站或全站数据，用于创建任务时一键导入 URL。",
 )
 def list_cms_site_links(
-    region_id: Optional[int] = Query(None, ge=1, description="区域 ID"),
-    language_id: Optional[int] = Query(None, ge=1, description="语言 ID"),
-    url_position: Optional[str] = Query(None, description="URL 位置（home/activity/product/blog）"),
-    keyword: Optional[str] = Query(None, description="URL/路径/slug 关键词模糊匹配"),
+    query_type: Literal["th", "ph", "all"] = Query(..., description="查询类型：th(泰国站)/ph(菲律宾站)/all(全站)"),
     cms_db: Session = Depends(get_cms_db_session),
 ):
     try:
@@ -201,21 +198,16 @@ def list_cms_site_links(
         ]
         params = {}
 
-        if region_id is not None:
+        if query_type == "th":
+            params["region_id"] = 2013897775443435522
+            params["language_id"] = 2013897100913295361
             where_clauses.append("region_id = :region_id")
-            params["region_id"] = region_id
-
-        if language_id is not None:
             where_clauses.append("language_id = :language_id")
-            params["language_id"] = language_id
-
-        if url_position:
-            where_clauses.append("url_position = :url_position")
-            params["url_position"] = url_position
-
-        if keyword:
-            where_clauses.append("(url LIKE :keyword OR path LIKE :keyword OR slug LIKE :keyword)")
-            params["keyword"] = f"%{keyword}%"
+        elif query_type == "ph":
+            params["region_id"] = 2002308717926199298
+            params["language_id"] = 2002301573680111618
+            where_clauses.append("region_id = :region_id")
+            where_clauses.append("language_id = :language_id")
 
         where_sql = " AND ".join(where_clauses)
 
@@ -242,9 +234,8 @@ def list_cms_site_links(
         items = [dict(row) for row in rows]
 
         logger.info(
-            "Fetched cms_site_link: region_id=%s language_id=%s count=%s",
-            region_id,
-            language_id,
+            "Fetched cms_site_link: query_type=%s count=%s",
+            query_type,
             len(items),
         )
         return {"total": total, "items": items}

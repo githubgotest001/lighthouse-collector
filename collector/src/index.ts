@@ -30,6 +30,15 @@ async function processTask(task: Task): Promise<void> {
     let failedPages = 0;
 
     for (const page of pages) {
+      // 跳过已完成的 page：任务被 reset 重派后，已上传过 raw_report 的 page 不应重跑
+      if (page.status === "completed") {
+        logger.info(`Skip already completed page`, {
+          pageId: page.id,
+          url: page.url,
+        });
+        continue;
+      }
+
       logger.info(`Processing page`, {
         pageId: page.id,
         pageName: page.page_name,

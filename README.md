@@ -39,7 +39,7 @@
 ```
 
 **Server APScheduler 定时任务：**
-- 重置超时任务（每 60s）
+- 重置超时任务（每 60s，阈值 `TASK_LOCK_TIMEOUT`）—— 兜底处理 collector 崩溃 / 网络断开导致的卡死任务；正常长任务靠下文 page 级心跳自动续期，不会被误重置
 - 重试失败任务（每 5min）
 - 更新离线客户端（每 30s）
 
@@ -315,17 +315,21 @@ Client (1) ──→ (N) Task (1) ──→ (N) Page
 ```
 创建 Task（含 pages）
       ↓
-Collector 抢占 Task（FOR UPDATE SKIP LOCKED，行级锁）
+Collector 抢占 Task（每次仅 1 个，FOR UPDATE SKIP LOCKED 行级锁）
       ↓
 获取该 Task 关联的所有 Page
       ↓
-遍历 Page → updatePageStatus(running)
+遍历 Page → 已 completed？ → 跳过（断点续跑，避免重复采集）
+           ↓ 否
+           updatePageStatus(running)            ← 同时刷新 task.locked_at（心跳续期）
            → Lighthouse 采集（formFactor + screenEmulation + throttling）
            → uploadReport（含 page_id）
            → updatePageStatus(completed / failed)
       ↓
-所有 Page 完成后综合更新 Task 状态
+所有 Page 处理完后综合更新 Task 状态
 ```
+
+**串行执行模型：** Collector 节点同一时刻只处理 1 个 task。`/api/tasks/claim` 服务端强制返回 1 条，配合 `isPolling` 信号量，节点必须等当前 task 跑到终止态（completed / failed）后才会抢下一个。需要更高吞吐通过部署更多 collector 节点解决，单节点不做并发。
 
 **任务状态流转：**
 
@@ -372,11 +376,11 @@ curl -H "X-API-Key: your-api-key" http://localhost:8000/api/tasks/list
 | `/api/tasks/create` | POST | 创建任务（可内嵌 pages） |
 | `/api/tasks/batch` | POST | 批量创建任务 |
 | `/api/tasks/list` | GET | 任务列表（支持 status/client_id 筛选） |
-| `/api/tasks/claim` | POST | 抢占任务 |
+| `/api/tasks/claim` | POST | 抢占任务（每次仅返回 1 个，强制 collector 串行处理） |
 | `/api/tasks/detail/no/{task_no}` | GET | 按 task_no 查详情 |
 | `/api/tasks/{task_no}/status` | POST | 更新任务状态（含 error_message） |
 | `/api/tasks/{task_no}/pages` | GET | 获取关联页面列表 |
-| `/api/tasks/import/cms-site-links` | GET | 从 CMS 数据源查询 URL 列表（支持一键导入） |
+| `/api/tasks/import/cms-site-links` | GET | 从 CMS 数据源查询 URL 列表（按站点类型一键导入） |
 
 ### 页面
 
@@ -392,10 +396,18 @@ curl -H "X-API-Key: your-api-key" http://localhost:8000/api/tasks/list
 用于创建采集任务前，从 CMS 数据源表 `cms_site_link` 拉取 URL 列表，前端可直接选择并导入到任务创建表单。
 
 支持查询参数：
-- `region_id`（可选，区域 ID）
-- `language_id`（可选，语言 ID）
-- `url_position`（可选，URL 位置：`home/activity/product/blog`）
-- `keyword`（可选，模糊匹配 `url/path/slug`）
+- `query_type`（必填，查询类型）
+  - `th`：泰国站（固定 `region_id=2013897775443435522`，`language_id=2013897100913295361`）
+  - `ph`：菲律宾站（固定 `region_id=2002308717926199298`，`language_id=2002301573680111618`）
+  - `all`：全站（不限制 `region_id`、`language_id`）
+
+请求示例：
+
+```bash
+curl "http://localhost:8000/api/tasks/import/cms-site-links?query_type=th"
+curl "http://localhost:8000/api/tasks/import/cms-site-links?query_type=ph"
+curl "http://localhost:8000/api/tasks/import/cms-site-links?query_type=all"
+```
 
 返回字段：
 - `id`
@@ -507,9 +519,13 @@ curl -H "X-API-Key: your-api-key" http://localhost:8000/api/tasks/list
 
 ## 核心机制
 
-### 任务锁（SKIP LOCKED）
+### 任务锁（SKIP LOCKED + 心跳续期）
 
-使用 MySQL `SELECT ... FOR UPDATE SKIP LOCKED` 实现行级锁，多节点并发抢占同一任务时只有一个成功，避免重复采集。超时（默认 5 分钟）自动释放。
+使用 MySQL `SELECT ... FOR UPDATE SKIP LOCKED` 实现行级锁，多节点并发抢占同一任务时只有一个成功，避免重复采集。
+
+**自动续期：** Collector 每开始采集一个 page 都会调用 `POST /api/pages/{page_id}/status` 把 page 状态改为 `running`，server 端在该接口内**同步刷新所属 task 的 `locked_at`**。这样 page 切换天然成为心跳，单 page 耗时 < `TASK_LOCK_TIMEOUT`（默认 300s）即可保证长任务不被误判超时。
+
+**兜底重置：** APScheduler 每 60s 扫描 `locked_at < now - TASK_LOCK_TIMEOUT` 的 task，将其和未完成的 page 重置为 `pending`。**已 completed 的 page 不会被重置**——这点配合 collector 的"跳过 completed page"逻辑（见下文）实现断点续跑、避免重复采集。
 
 ### 心跳保活
 
@@ -518,6 +534,8 @@ Collector 每 30s 上报心跳；Server 每 30s 检测，90s 无心跳则标记�
 ### Page 级采集
 
 一个 Task 可含多个 Page，每个 Page 独立执行 Lighthouse、产生独立报告。这是当前代码的核心设计——从"一个 Task 对应一个 Report"演进为"一个 Task 包含多个 Page，每个 Page 产生一个 Report"。
+
+**断点续跑：** 当 collector 异常退出导致 task 被 server 重置回 `pending`、被另一节点抢到时，collector 会先用 `GET /api/tasks/{task_no}/pages` 拿全部 page，遍历时 `if (page.status === "completed") continue` 自动跳过已经成功上传过 raw_report 的 page，只重跑剩余的。避免任务重派时已采集到的数据被重复上报。
 
 ### Gzip 压缩传输
 
@@ -577,7 +595,6 @@ Collector 上报时 Gzip 压缩 LHR JSON，请求头 `Content-Encoding: gzip`，
 | `CLIENT_REGION` | 否 | Singapore | 所属区域 |
 | `HEARTBEAT_INTERVAL` | 否 | 30000 | 心跳间隔（ms） |
 | `TASK_POLL_INTERVAL` | 否 | 60000 | 轮询间隔（ms） |
-| `MAX_CONCURRENT_TASKS` | 否 | 3 | 最大并发任务数 |
 | `LIGHTHOUSE_TIMEOUT` | 否 | 120000 | Lighthouse 执行超时（ms） |
 | `MAX_RETRIES` | 否 | 3 | 最大重试次数 |
 | `RETRY_DELAY` | 否 | 5000 | 重试延迟（ms） |

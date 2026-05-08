@@ -111,18 +111,17 @@ class TaskService:
         return task, []
 
     @staticmethod
-    def claim_tasks(db: Session, client_id: int, count: int = 1) -> Tuple[List[Task], List[Page]]:
-        """抢占任务（使用 FOR UPDATE SKIP LOCKED）"""
-        logger.info(f"Client {client_id} claiming {count} tasks")
+    def claim_tasks(db: Session, client_id: int) -> Tuple[List[Task], List[Page]]:
+        """抢占单个任务（使用 FOR UPDATE SKIP LOCKED，每次仅返回 1 条）"""
+        logger.info(f"Client {client_id} claiming 1 task")
         result = db.execute(
             text("""
                 SELECT id FROM lhr_task
                 WHERE status = 'pending'
                 ORDER BY priority DESC, created_at ASC
-                LIMIT :count
+                LIMIT 1
                 FOR UPDATE SKIP LOCKED
-            """),
-            {"count": count}
+            """)
         )
         task_ids = [row[0] for row in result]
 
@@ -191,17 +190,25 @@ class TaskService:
         report_id: Optional[int] = None,
         error_message: Optional[str] = None
     ) -> Optional[Page]:
-        """更新页面采集状态"""
+        """更新页面采集状态
+
+        当 status == RUNNING 时，顺手刷新所属 task 的 locked_at，
+        借助"page 切换"作为天然心跳，防止长任务被 reset_timeout_tasks 误判超时。
+        """
         page = db.query(Page).filter(Page.id == page_id).first()
         if not page:
             logger.warning(f"Page {page_id} not found")
             return None
 
+        now = datetime.utcnow()
         page.status = status
         if status == TaskStatus.RUNNING:
-            page.started_at = datetime.utcnow()
+            page.started_at = now
+            db.query(Task).filter(Task.task_no == page.task_no).update(
+                {"locked_at": now}, synchronize_session=False
+            )
         elif status in (TaskStatus.COMPLETED, TaskStatus.FAILED):
-            page.completed_at = datetime.utcnow()
+            page.completed_at = now
             if report_id:
                 page.report_id = report_id
             if error_message:

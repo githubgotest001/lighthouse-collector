@@ -21,7 +21,6 @@ module.exports = {
         CLIENT_REGION: process.env.CLIENT_REGION || "Singapore",
         HEARTBEAT_INTERVAL: process.env.HEARTBEAT_INTERVAL || "30000",
         TASK_POLL_INTERVAL: process.env.TASK_POLL_INTERVAL || "60000",
-        MAX_CONCURRENT_TASKS: process.env.MAX_CONCURRENT_TASKS || "3",
       },
       error_file: "./logs/pm2-error.log",
       out_file: "./logs/pm2-out.log",

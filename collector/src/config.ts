@@ -17,7 +17,6 @@ export interface Config {
   collector: {
     heartbeatInterval: number;
     taskPollInterval: number;
-    maxConcurrentTasks: number;
     lighthouseTimeout: number;
     chromeFlags: string[];
   };
@@ -77,7 +76,6 @@ export const config: Config = {
   collector: {
     heartbeatInterval: parseInt(process.env.HEARTBEAT_INTERVAL || "30000", 10),
     taskPollInterval: parseInt(process.env.TASK_POLL_INTERVAL || "60000", 10),
-    maxConcurrentTasks: parseInt(process.env.MAX_CONCURRENT_TASKS || "3", 10),
     lighthouseTimeout: parseInt(process.env.LIGHTHOUSE_TIMEOUT || "120000", 10),
     chromeFlags: (process.env.CHROME_FLAGS || "--no-sandbox,--disable-dev-shm-usage,--disable-gpu").split(","),
   },

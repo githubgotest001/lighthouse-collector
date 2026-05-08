@@ -38,7 +38,6 @@ class TaskUpdate(BaseModel):
 
 class TaskClaim(BaseModel):
     client_id: int = Field(..., ge=1, description="客户端 ID")
-    count: int = Field(default=1, ge=1, le=10)
 
 
 class TaskResponse(BaseModel):

@@ -130,16 +130,15 @@ class ApiClient {
     }
   }
 
-  async claimTasks(count: number = 1): Promise<Task[]> {
+  async claimTasks(): Promise<Task[]> {
     if (!config.client.id) {
       logger.warn("Client not registered yet, skipping task claim");
       return [];
     }
 
-    logger.info("Claiming tasks", { count });
+    logger.info("Claiming task");
     const response = await this.client.post("/api/tasks/claim", {
       client_id: config.client.id,
-      count,
     });
     const tasks: Task[] = response.data;
     logger.info(`Claimed ${tasks.length} tasks`);

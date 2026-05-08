@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import List
+from datetime import datetime
 import logging
 
 from app.api.deps import get_db_session
-from app.models.task import Page, TaskStatus
+from app.models.task import Page, Task, TaskStatus
 from app.schemas.page import PageResponse, PageUpdate
 from app.services.task_service import TaskService
 
@@ -45,10 +46,14 @@ def update_page_status(
     if update_data.status:
         page.status = update_data.status
         if update_data.status == TaskStatus.RUNNING:
-            from datetime import datetime
-            page.started_at = datetime.utcnow()
+            now = datetime.utcnow()
+            page.started_at = now
+            # 借助 page 切换作为天然心跳，刷新所属 task 的 locked_at，
+            # 防止长任务被 reset_timeout_tasks 误判超时
+            db.query(Task).filter(Task.task_no == page.task_no).update(
+                {"locked_at": now}, synchronize_session=False
+            )
         elif update_data.status in (TaskStatus.COMPLETED, TaskStatus.FAILED):
-            from datetime import datetime
             page.completed_at = datetime.utcnow()
 
     if update_data.report_id:
