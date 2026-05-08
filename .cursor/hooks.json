@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "hooks": {
+    "afterFileEdit": [
+      {
+        "command": "node .cursor/hooks/update-readme-on-code-change.mjs",
+        "timeout": 10
+      }
+    ]
+  }
+}

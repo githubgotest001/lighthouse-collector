@@ -82,6 +82,12 @@ Thumbs.db
 # Cursor
 .cursor/
 .cursor/projects/
+!.cursor/
+.cursor/*
+!.cursor/hooks/
+.cursor/hooks/*
+!.cursor/hooks/update-readme-on-code-change.mjs
+!.cursor/hooks.json
 
 # =============================================
 # 测试

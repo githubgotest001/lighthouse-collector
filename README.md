@@ -14,8 +14,9 @@
 │                                          │ MySQL                  │
 │                                          ▼                       │
 │                              ┌──────────────────────┐            │
-│                              │     7 张数据表        │            │
-│                              │  client / task / page │            │
+│                              │     9 张数据表        │            │
+│                              │ group / group_item    │            │
+│                              │ client / task / page  │            │
 │                              │  raw_report           │            │
 │                              │  cwv_metrics          │            │
 │                              │  category_score       │            │
@@ -110,12 +111,13 @@ lighthouse-collector/
 │   │   │   └── deps.py        #   依赖注入 (DB session / API Key 验证)
 │   │   ├── models/            # SQLAlchemy 模型
 │   │   │   ├── client.py      #   客户端
-│   │   │   ├── task.py        #   任务 + 页面
+│   │   │   ├── task.py        #   采集组 + 任务 + 页面
 │   │   │   └── lighthouse_report.py  # 报告 (5 张表)
 │   │   ├── schemas/           # Pydantic 请求/响应模型
 │   │   ├── services/          # 业务逻辑
 │   │   │   ├── client_service.py
 │   │   │   ├── task_service.py
+│   │   │   ├── task_group_service.py
 │   │   │   └── lighthouse_service.py
 │   │   ├── utils/             # 工具
 │   │   │   ├── lhr_parser.py  #   LHR 解析 (提取 CWV / 分类 / 审计)
@@ -150,6 +152,37 @@ lighthouse-collector/
 ## 数据模型
 
 所有表均无外键约束，通过应用层保证数据一致性。完整建表 SQL 见 `server/schema.sql`。
+
+### TaskGroup（采集组）— `lhr_task_group`
+
+```python
+class TaskGroup(Base):
+    id = Column(BigInteger, primary_key=True)
+    group_no = Column(String(24), unique=True)          # 组编号: Gyyyymmddnnn
+    group_name = Column(String(200))                    # 采集组名称
+    repeat_count = Column(Integer, default=1)           # 重复采集次数
+    status = Column(Enum(TaskGroupStatus))              # pending / running / completed / failed
+    priority = Column(Integer, default=0)               # 优先级
+    device_type = Column(Enum(DeviceType))              # desktop / mobile
+    throttling_profile = Column(String(20))             # 节流配置
+    screen_emulation = Column(JSON)                     # 屏幕模拟配置
+    created_at = Column(DateTime, default=utcnow)       # 创建时间
+    completed_at = Column(DateTime)                     # 完成时间
+```
+
+### TaskGroupItem（采集组-任务映射）— `lhr_task_group_item`
+
+```python
+class TaskGroupItem(Base):
+    id = Column(BigInteger, primary_key=True)
+    group_no = Column(String(24))                       # 采集组编号
+    task_id = Column(BigInteger)                        # 任务 ID
+    task_no = Column(String(20))                        # 任务编号
+    run_seq = Column(Integer)                           # 第几次采集（从 1 开始）
+    created_at = Column(DateTime, default=utcnow)       # 创建时间
+```
+
+**采集组说明：** 创建采集组时会按 `repeat_count` 自动拆分出多个子任务（collector 仍按单任务串行执行）；组状态根据组内任务状态汇总刷新。
 
 ### Client（采集节点）— `lhr_client`
 
@@ -300,14 +333,17 @@ class LhrOpportunity(Base):
 **表关系：**
 
 ```
-Client (1) ──→ (N) Task (1) ──→ (N) Page
-                                        │
-                                        ▼
-                                  LhrRawReport (1) ──→ (1) LhrCwvMetrics
-                                        │
-                                        ├──→ (N) LhrCategoryScore
-                                        ├──→ (N) LhrAuditResult
-                                        └──→ (N) LhrOpportunity
+TaskGroup (1) ──→ (N) TaskGroupItem ──→ (1) Task
+                                           │
+Client (1) ────────────────────────────────┘
+Task (1) ──→ (N) Page
+                   │
+                   ▼
+             LhrRawReport (1) ──→ (1) LhrCwvMetrics
+                   │
+                   ├──→ (N) LhrCategoryScore
+                   ├──→ (N) LhrAuditResult
+                   └──→ (N) LhrOpportunity
 ```
 
 ## 任务执行流程
@@ -374,10 +410,13 @@ curl -H "X-API-Key: your-api-key" http://localhost:8000/api/tasks/list
 | 接口 | 方法 | 说明 |
 |------|------|------|
 | `/api/tasks/create` | POST | 创建任务（可内嵌 pages） |
-| `/api/tasks/batch` | POST | 批量创建任务 |
+| `/api/tasks/groups/create` | POST | 创建采集组（按 repeat_count 自动生成多个子任务） |
+| `/api/tasks/groups/list` | GET | 采集组列表 |
+| `/api/tasks/groups/detail/{group_no}` | GET | 采集组详情（含组内子任务） |
 | `/api/tasks/list` | GET | 任务列表（支持 status/client_id 筛选） |
 | `/api/tasks/claim` | POST | 抢占任务（每次仅返回 1 个，强制 collector 串行处理） |
 | `/api/tasks/detail/no/{task_no}` | GET | 按 task_no 查详情 |
+| `/api/tasks/detail/{task_id}` | GET | 按任务数字 ID 查详情 |
 | `/api/tasks/{task_no}/status` | POST | 更新任务状态（含 error_message） |
 | `/api/tasks/{task_no}/pages` | GET | 获取关联页面列表 |
 | `/api/tasks/import/cms-site-links` | GET | 从 CMS 数据源查询 URL 列表（按站点类型一键导入） |
@@ -450,6 +489,13 @@ curl "http://localhost:8000/api/tasks/import/cms-site-links?query_type=all"
 | `/api/analytics/page-comparison` | GET | 单页面历史对比（同一 URL 跨任务比较，自动计算 diff） |
 | `/api/analytics/page-detail/{page_id}` | GET | 页面详细报告（CWV + 分类评分 + 失败审计 + 优化建议 + CWV 评级） |
 | `/api/analytics/task-comparison` | GET | 多任务横向对比（公共 URL 矩阵对比，支持区域差异分析） |
+| `/api/analytics/group-overview` | GET | 采集组总览（组均值 + 基线状态 + 页面聚合） |
+| `/api/analytics/group-trend` | GET | 采集组趋势（按组创建时间聚合） |
+| `/api/analytics/group-comparison` | GET | 采集组横向对比（多组同 URL 对比） |
+| `/api/analytics/group-pages` | GET | 组内页面集合（URL+device_type 去重） |
+| `/api/analytics/group-page-comparison` | GET | 组内页面环比（当前组 vs 上一组） |
+| `/api/analytics/group-page-trend` | GET | 组内页面趋势（按组时间序列） |
+| `/api/analytics/group-page-sources` | GET | 组内页面数据来源（组/任务/样本明细） |
 
 #### 分析接口参数详情
 
@@ -711,3 +757,4 @@ pm2 show lighthouse-collector
 | 压缩 | Gzip |
 | 日志 (Server) | Python logging |
 | 日志 (Collector) | Winston |
+
